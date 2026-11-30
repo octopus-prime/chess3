@@ -299,7 +299,7 @@ score_t engine_t::search(ply_t depth, ply_t height, score_t alpha, score_t beta)
             _transposition.put(_position.hash(), move, beta, LOWER, depth, height);
             if (!_position.tactical(move)) {
                 _killer.put(move, height);
-                const int bonus = history_t::bonus(depth);
+                const int bonus = history_t::cutoff_bonus(depth, in_check, static_eval, score);
                 const auto update_history = [&](const move_t quiet, const int value) {
                     const auto piece = _position.at(quiet.from());
                     _history.update(piece, quiet.to(), value);

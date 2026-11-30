@@ -243,8 +243,11 @@ tactical moves retain their SEE ordering. History does not affect the
 nonnegative tactical-score partition or TT/killer priority.
 A quiet beta cutoff rewards its move and penalizes previously searched quiet
 moves at that node, after restoring the parent position. A fixed-size list excludes
-pruned moves from these penalties. The depth bonus is
-`min(16 * depth * depth, 2048)`, calculated with a bounded depth to avoid overflow.
+pruned moves from these penalties. If the returned move score is at least the
+static evaluation and the side to move is not in check, the reward and penalties
+use an effective depth one ply higher. The bonus is
+`min(16 * effective_depth * effective_depth, 2048)`, with the effective depth
+bounded before squaring.
 Updates use history gravity (`value += bonus - value * abs(bonus) / 16384`) with
 the bonus clamped to `[-16384, 16384]` and arithmetic in `int`. Captures and
 promotions do not update history. Each `engine_t` owns its table and retains it
@@ -519,7 +522,7 @@ It preserves the move-walk fixtures and generates synthetic board configurations
 covering every stored stack, including fallbacks. These routing-only fixtures
 may describe unreachable game states and are not used for move-generation tests.
 
-The depth-nine search regression baselines for this network are `g1f3`, `e2a6`,
+The depth-nine search regression baselines for the current engine are `e2e4`, `e2a6`,
 `a2a4`, and `b4f4` for the four selective-search positions; node budgets are unchanged.
 
 ## Build and run

@@ -544,14 +544,22 @@ constexpr bool test_history_updates() {
     history.update(WN, f3, -history_t::LIMIT);
     history.update(BN, f6, history_t::LIMIT);
     return history.get(WN, f3) == -history_t::LIMIT &&
-        history.get(BN, f6) == history_t::LIMIT &&
-        history_t::bonus(0) == 0 && history_t::bonus(1) == 16 &&
-        history_t::bonus(2) == 64 && history_t::bonus(11) == 1936 &&
-        history_t::bonus(12) == 2048 &&
-        history_t::bonus(std::numeric_limits<ply_t>::max()) == 2048;
+        history.get(BN, f6) == history_t::LIMIT;
 }
 
 static_assert(test_history_updates());
+
+constexpr bool test_history_cutoff_bonus() {
+    using namespace chess;
+    return history_t::cutoff_bonus(2, false, PAWN, PAWN) == 144 &&
+        history_t::cutoff_bonus(2, false, PAWN, KNIGHT) == 144 &&
+        history_t::cutoff_bonus(2, false, PAWN, DRAW) == 64 &&
+        history_t::cutoff_bonus(2, true, DRAW, PAWN) == 64 &&
+        history_t::cutoff_bonus(11, false, PAWN, PAWN) == 2048 &&
+        history_t::cutoff_bonus(std::numeric_limits<ply_t>::max(), false, PAWN, PAWN) == 2048;
+}
+
+static_assert(test_history_cutoff_bonus());
 
 constexpr bool test_killer_heights() {
     using namespace chess;
@@ -633,7 +641,7 @@ bool test_selective_search() {
     };
     constexpr std::array cases{
         case_t{"rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
-               {g1, f3}, 200000},
+               {e2, e4}, 200000},
         case_t{"r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1",
                {e2, a6}, 400000},
         case_t{"r1b2rk1/2q1b1pp/p2ppn2/1p6/3QP3/1BN1B3/PPP3PP/R4RK1 w - - 0 1",

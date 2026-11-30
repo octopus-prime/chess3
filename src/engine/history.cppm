@@ -11,6 +11,7 @@ export module engine.history;
 import types.piece;
 import types.square;
 import types.ply;
+import types.score;
 
 // decl
 
@@ -23,7 +24,8 @@ struct history_t final {
     constexpr int score(piece_t piece, square_t to, const history_t* continuation) const noexcept;
     constexpr void update(const piece_t piece, const square_t to, int bonus) noexcept;
     constexpr void clear() noexcept;
-    static constexpr int bonus(const ply_t depth) noexcept;
+    static constexpr int cutoff_bonus(ply_t depth, bool in_check,
+                                      score_t static_eval, score_t score) noexcept;
 
 private:
     std::array<std::array<int16_t, MAX_SQUARE>, MAX_PIECE> _entries{};
@@ -66,8 +68,9 @@ constexpr void history_t::clear() noexcept {
         entry.fill(0);
 }
 
-constexpr int history_t::bonus(const ply_t depth) noexcept {
-    const int bounded_depth = std::min(int{depth}, 12);
+constexpr int history_t::cutoff_bonus(const ply_t depth, const bool in_check,
+                                     const score_t static_eval, const score_t score) noexcept {
+    const int bounded_depth = std::min(int{depth} + (!in_check && score >= static_eval), 12);
     return std::min(16 * bounded_depth * bounded_depth, 2048);
 }
 
