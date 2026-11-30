@@ -17,6 +17,7 @@ HEADER = ROOT / "test/nnue/reference_positions.hpp"
 
 def stack_positions():
     randomizer = random.Random(20261109)
+    officers_by_type = "NNBBRR" + "N" * 8
     for raw in range(192):
         band, queens, layout, many = raw // 24, raw // 6 % 4, raw // 2 % 3, raw % 2
         found = False
@@ -28,6 +29,12 @@ def stack_positions():
                     if min(white, black) < 0 or int(max(white, black) >= 2) != many:
                         continue
                     if white < bool(queens & 2) or black < bool(queens & 1):
+                        continue
+                    white_pawns = pawn_count // 2
+                    black_pawns = pawn_count - white_pawns
+                    # Extra officers must fit within each side's promotion budget.
+                    if (white - bool(queens & 2) > len(officers_by_type) - white_pawns
+                            or black - bool(queens & 1) > len(officers_by_type) - black_pawns):
                         continue
                     board = {0: "K", 63: "k"}
                     pawn_squares = [s for s in range(8, 56) if layout == 0 or s % 8 < 4]
@@ -47,8 +54,8 @@ def stack_positions():
                         [s for s in range(64) if s not in board], officer_count
                     )
                     pieces = (
-                        ("Q" if queens & 2 else "") + "N" * (white - bool(queens & 2))
-                        + ("q" if queens & 1 else "") + "n" * (black - bool(queens & 1))
+                        ("Q" if queens & 2 else "") + officers_by_type[:white - bool(queens & 2)]
+                        + ("q" if queens & 1 else "") + officers_by_type[:black - bool(queens & 1)].lower()
                     )
                     board.update(zip(remaining, pieces, strict=True))
                     ranks = []
@@ -68,7 +75,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("stockfish", type=pathlib.Path, help="Stockfish source checkout")
     args = parser.parse_args()
-    network = ROOT / "nn-68752b755c93.nnue"
+    network = ROOT / "nn-cffaa7088d7d.nnue"
     with network.open("rb") as stream:
         _, _, description_size = struct.unpack("<III", stream.read(12))
         stream.seek(description_size, 1)
@@ -103,7 +110,7 @@ def main():
         )
         output = subprocess.run(
             [str(oracle), str(network)], input="\n".join(cases + extra) + "\n",
-            text=True, capture_output=True, check=True,
+            text=True, stdout=subprocess.PIPE, check=True,
         )
     rows = [tuple(map(int, row.split())) for row in output.stdout.splitlines()]
     if len(rows) != len(cases) + len(extra):
@@ -112,7 +119,7 @@ def main():
         raise RuntimeError("generated positions do not cover every stored stack")
     text = (
         "#pragma once\n\n#include <array>\n#include <cstddef>\n#include <cstdint>\n#include <string_view>\n\n"
-        f"// Generated from Stockfish {revision}, SFNNv20, nn-68752b755c93.nnue.\n"
+        f"// Generated from Stockfish {revision}, SFNNv20, {network.name}.\n"
         "// Scores are raw Network::evaluate(), without evaluation post-processing.\n"
         "namespace nnue_reference {\n\nstruct case_t {\n    std::string_view fen;\n"
         "    int score;\n    std::array<uint64_t, 2> feature_hashes;\n"

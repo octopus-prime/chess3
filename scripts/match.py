@@ -13,6 +13,7 @@ import sys
 
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
+DEFAULT_NETWORK = "nn-cffaa7088d7d.nnue"
 
 
 def positive(text):
@@ -32,7 +33,11 @@ def main():
     parser.add_argument("--baseline", required=True, type=pathlib.Path)
     parser.add_argument("--candidate", required=True, type=pathlib.Path)
     parser.add_argument("--engine-dir", type=pathlib.Path, default=ROOT / "build",
-                        help="working directory for both engines; network must be in its parent")
+                        help="working directory for both engines; networks must be in its parent")
+    parser.add_argument("--baseline-network", default=DEFAULT_NETWORK,
+                        help="filename of the network loaded by the baseline")
+    parser.add_argument("--candidate-network", default=DEFAULT_NETWORK,
+                        help="filename of the network loaded by the candidate")
     parser.add_argument("--openings", type=pathlib.Path, default=ROOT / "test/matches/smoke.epd")
     parser.add_argument("--rounds", type=positive, default=100, help="opening pairs (two games each)")
     parser.add_argument("--tc", default="10+0.1")
@@ -46,9 +51,14 @@ def main():
     if not runner:
         parser.error("fastchess is not on PATH")
     engine_dir = args.engine_dir.resolve(strict=True)
-    network = engine_dir.parent / "nn-68752b755c93.nnue"
-    if not network.is_file():
-        parser.error(f"missing network: {network}")
+    networks = {}
+    for role, name in (("baseline", args.baseline_network), ("candidate", args.candidate_network)):
+        if pathlib.Path(name).name != name or not name.endswith(".nnue"):
+            parser.error(f"--{role}-network must be a .nnue filename")
+        network = engine_dir.parent / name
+        if not network.is_file():
+            parser.error(f"missing {role} network: {network}")
+        networks[role] = {"filename": name, "sha256": digest(network)}
     for path in (args.baseline, args.candidate, args.openings):
         if not path.is_file():
             parser.error(f"missing input: {path}")
@@ -80,7 +90,7 @@ def main():
         "fastchess": subprocess.check_output([runner, "--version"], text=True).strip(),
         "revision": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip(),
         "worktree": subprocess.check_output(["git", "status", "--short"], cwd=ROOT, text=True),
-        "network_sha256": digest(network),
+        "networks": networks,
         "baseline_sha256": digest(output / "baseline"),
         "candidate_sha256": digest(output / "candidate"),
         "openings_sha256": digest(openings),

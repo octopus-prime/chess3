@@ -411,18 +411,17 @@ Set `BUILD_TESTING=OFF` to omit all four test executables.
 ## NNUE network
 
 The evaluator uses the unmodified Stockfish network
-[`nn-68752b755c93.nnue`](https://github.com/official-stockfish/networks/blob/master/nn-68752b755c93.nnue),
-matching Stockfish's SFNNv20 update. Its SHA-256 is
-`68752b755c93e419e714829c4aac1bbd66e9509a96cf175be28a00164b6d7f21`.
+[`nn-cffaa7088d7d.nnue`](https://data.stockfishchess.org/nn/nn-cffaa7088d7d.nnue),
+the SFNNv20 network from Stockfish revision `6808f781`. Its SHA-256 is
+`cffaa7088d7df0b0399bab6b7cc9116f928262890d32f9d28cdfe8a118709ee4`.
 The implementation follows Stockfish's GPLv3 NNUE architecture while retaining
 this project's independent incremental search-stack and refresh-cache design.
 
 Before running `chess3` or Engine/NNUE tests, download
-[`nn-68752b755c93.nnue`](https://media.githubusercontent.com/media/official-stockfish/networks/master/nn-68752b755c93.nnue)
+[`nn-cffaa7088d7d.nnue`](https://data.stockfishchess.org/nn/nn-cffaa7088d7d.nnue)
 and place it in the repository root, keeping its original filename.
 No extraction, renaming, or conversion is needed. The loader opens
-`../nn-68752b755c93.nnue`, so run these executables from `build/`; CTest uses that directory.
-The media download URL returns the actual network, not its Git LFS pointer.
+`../nn-cffaa7088d7d.nnue`, so run these executables from `build/`; CTest uses that directory.
 It reads the standard little-endian SFNNv20 `.nnue` format directly and checks
 version, architecture/section hashes, stack-table dimensions and fallback
 consistency, truncation, and trailing data. SFNNv19 and earlier network formats
@@ -504,11 +503,9 @@ nonzero four-byte input groups with SIMD masks and visits only those groups;
 zero groups contribute nothing and require no weight loads.
 
 The checked-in reference fixtures in [reference_positions.hpp](test/nnue/reference_positions.hpp)
-were generated from Stockfish revision `43e01e07` and this exact network.
+were generated from Stockfish revision `6808f781` and this exact network.
 Tests require only the downloaded network, not a Stockfish checkout or executable.
-The depth-nine search regression baselines for this network are `e2e4`, `e2a6`,
-`c3d5`, and `b4f4` for the four selective-search positions; node budgets are unchanged.
-To regenerate them against a matching Stockfish checkout:
+To regenerate the NNUE fixtures against a matching Stockfish checkout:
 
 ```sh
 python3 test/nnue/generate_reference.py ../Stockfish
@@ -521,6 +518,9 @@ Studio developer shell with Clang and Python on `PATH`.
 It preserves the move-walk fixtures and generates synthetic board configurations
 covering every stored stack, including fallbacks. These routing-only fixtures
 may describe unreachable game states and are not used for move-generation tests.
+
+The depth-nine search regression baselines for this network are `g1f3`, `e2a6`,
+`a2a4`, and `b4f4` for the four selective-search positions; node budgets are unchanged.
 
 ## Build and run
 
@@ -632,13 +632,16 @@ python3 scripts/match.py --baseline matches/baseline --candidate build/chess3 \
 Each round plays the same opening with colors reversed; the seed defaults to
 20261018. Both engines receive identical time controls and run with `build/` as
 their working directory so the network is found. `--engine-dir` overrides that
-directory. The runner snapshots both binaries and the opening suite, records
-their SHA-256 hashes, network hash, source revision/worktree status, fastchess
-version and exact command, and saves PGNs, console logs, and fastchess resume
-state in the output directory. Incomplete matches, abnormal PGN terminations
+directory. Both engines default to the current network. For a network comparison,
+keep both files in the parent directory and pass `--baseline-network` and
+`--candidate-network` with the filenames compiled into the respective binaries.
+The runner snapshots both binaries and the opening suite, records their SHA-256
+hashes, both network filenames and hashes, source revision/worktree status,
+fastchess version and exact command, and saves PGNs, console logs, and fastchess
+resume state in the output directory. Incomplete matches, abnormal PGN terminations
 (including time forfeits), and fastchess PV/protocol warnings make the runner
 return a failure status. Output directories must be new and are ignored
-by Git. Keep the working network unchanged throughout a match.
+by Git. Keep both network files unchanged throughout a match.
 
 Optional `--sprt` enables normalized-Elo bounds [0, 5] with alpha/beta 0.05.
 Choose a sufficiently large round cap; reaching that cap without crossing an

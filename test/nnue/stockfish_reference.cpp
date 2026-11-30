@@ -5,7 +5,7 @@
 #include <memory>
 #include <string>
 #include <vector>
-#include "attacks.h"
+#include <string_view>
 #include "position.h"
 #include "nnue/network.h"
 #include "nnue/nnue_accumulator.h"
@@ -17,8 +17,6 @@ int main(int argc, char** argv) {
     using namespace Stockfish::Eval::NNUE;
     if (argc != 2)
         return 2;
-    Attacks::init();
-    Position::init();
     auto network = std::make_unique<Network>();
     EvalFile file;
     const auto path = std::filesystem::absolute(argv[1]);
@@ -32,8 +30,12 @@ int main(int argc, char** argv) {
     std::string fen;
     while (std::getline(std::cin, fen)) {
         Position position;
-        StateInfo state;
-        position.set(fen, false, &state);
+        const auto error = position.set(fen, false);
+        // Synthetic routing positions can fail this legality check after setup is complete.
+        if (error && std::string_view(error->what()) != "Unsupported position. King can be captured.") {
+            std::cerr << "Stockfish could not set " << fen << ": " << error->what() << '\n';
+            return 4;
+        }
         stack->reset();
         const auto score = network->evaluate(position, *stack, *cache);
         const auto trace = network->trace_evaluate(position, *stack, *cache);
