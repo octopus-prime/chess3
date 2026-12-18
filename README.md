@@ -411,17 +411,17 @@ Set `BUILD_TESTING=OFF` to omit all four test executables.
 ## NNUE network
 
 The evaluator uses the unmodified Stockfish network
-[`nn-cffaa7088d7d.nnue`](https://data.stockfishchess.org/nn/nn-cffaa7088d7d.nnue),
-the SFNNv20 network from Stockfish revision `6808f781`. Its SHA-256 is
-`cffaa7088d7df0b0399bab6b7cc9116f928262890d32f9d28cdfe8a118709ee4`.
+[`nn-f12a5c2e781c.nnue`](https://data.stockfishchess.org/nn/nn-f12a5c2e781c.nnue),
+the SFNNv20 network from Stockfish revision `84eda064`. Its SHA-256 is
+`f12a5c2e781cc2a11751a2773ecf4be9eb5e83b0c6512e03df6b971bda76c982`.
 The implementation follows Stockfish's GPLv3 NNUE architecture while retaining
 this project's independent incremental search-stack and refresh-cache design.
 
 Before running `chess3` or Engine/NNUE tests, download
-[`nn-cffaa7088d7d.nnue`](https://data.stockfishchess.org/nn/nn-cffaa7088d7d.nnue)
+[`nn-f12a5c2e781c.nnue`](https://data.stockfishchess.org/nn/nn-f12a5c2e781c.nnue)
 and place it in the repository root, keeping its original filename.
 No extraction, renaming, or conversion is needed. The loader opens
-`../nn-cffaa7088d7d.nnue`, so run these executables from `build/`; CTest uses that directory.
+`../nn-f12a5c2e781c.nnue`, so run these executables from `build/`; CTest uses that directory.
 It reads the standard little-endian SFNNv20 `.nnue` format directly and checks
 version, architecture/section hashes, stack-table dimensions and fallback
 consistency, truncation, and trailing data. SFNNv19 and earlier network formats
@@ -503,7 +503,7 @@ nonzero four-byte input groups with SIMD masks and visits only those groups;
 zero groups contribute nothing and require no weight loads.
 
 The checked-in reference fixtures in [reference_positions.hpp](test/nnue/reference_positions.hpp)
-were generated from Stockfish revision `6808f781` and this exact network.
+were generated from Stockfish revision `84eda064` and this exact network.
 Tests require only the downloaded network, not a Stockfish checkout or executable.
 To regenerate the NNUE fixtures against a matching Stockfish checkout:
 

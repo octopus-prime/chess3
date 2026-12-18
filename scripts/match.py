@@ -13,7 +13,7 @@ import sys
 
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-DEFAULT_NETWORK = "nn-cffaa7088d7d.nnue"
+DEFAULT_NETWORK = "nn-f12a5c2e781c.nnue"
 
 
 def positive(text):
