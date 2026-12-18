@@ -226,16 +226,13 @@ and uses `sort_scored_moves` for tactical and quiet phases, computing combined
 history scores when the quiet phase is reached. Only slots corresponding to
 supplied moves participate. The lazy view borrows the sorter, so the sorter
 must remain alive throughout iteration; calling it on a temporary is disallowed.
-`ordered_moves` retains the projection-based reference implementation.
 `scored_move_t` packs a 16-bit move and signed 16-bit score into four bytes.
-Its sorter uses separate AVX-512 registers for 32 signed scores and 32 moves,
-requiring AVX-512BW, and preserves
-ties without using move bits as a secondary key. Combined history is saturated
-to the signed 16-bit range (the possible +32768 becomes +32767).
-The original eight-byte `scored_move32_t` and its `sort_scored_moves` overload
-remain available for full signed 32-bit scores. Scalar insertion handles moves
-after the first 32 in the compact variant, or 16 in the 32-bit-score variant.
-Neither variant allocates.
+The shared sorter uses SIMD insertion for up to eight moves and an AVX-512
+bitonic sorting network for up to 64 entries. On longer spans it sorts the
+first 64 entries with the network and inserts the remaining moves with scalar
+insertion. All paths preserve input order for equal scores, without allocating
+or using a score threshold. Combined history is saturated to the signed
+16-bit range (the possible +32768 becomes +32767).
 
 Quiet moves in the fourth phase use [engine.history](src/engine/history.cppm), a zero-initialized
 `int16_t` piece-to table indexed by colored piece and destination square. Remaining
