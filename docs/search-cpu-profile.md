@@ -107,6 +107,28 @@ moves were identical. The promotion position improved at both depths, but the
 other two showed no consistent gain, so the existing copy-then-update path was
 restored.
 
+## Follow-up: accumulator weight prefetch (not retained)
+
+With the original 16-register tile, both candidates issued L1 prefetch hints
+for the next same-sign weight-row pair while processing the current pair.
+The first prefetched the first cache line per row in the current tile; the
+second prefetched at offsets 0 and 256 within that 512-byte row segment.
+The hints were issued only when another complete pair was available.
+
+Strict A/B against the prefetch-free 16-register Release build after all three
+feature optimizations below:
+
+| Lines per row | Depth and rounds | Startpos | Kiwipete | Promotion | Overall |
+|---|---|---:|---:|---:|---:|
+| 1 | 18, eight rounds | +0.57% | +0.13% | +1.06% | +0.31% |
+| 1 | 20, four rounds | -1.73% | -0.50% | +1.38% | -0.62% |
+| 2 | 18, eight rounds | +1.91% | -0.31% | -0.57% | +0.04% |
+| 2 | 20, four rounds | -0.30% | +0.22% | -1.46% | -0.23% |
+
+Both variants passed NNUE and accumulator tests and matched search scores,
+node counts, PVs and best moves. Neither produced a repeatable aggregate
+improvement, so the prefetch-free kernel was restored.
+
 ## Follow-up: feature-delta and refresh breakdown
 
 Used the same Release flags, network, CPU-clock event, and depths as above,
@@ -207,3 +229,208 @@ Single-perspective enumeration returned the same feature indices in the same
 order as dual-perspective enumeration for both sides on the Stockfish
 reference positions. Search scores, node counts, PVs, and best moves matched
 in every A/B run.
+
+## Follow-up: CPU profile after the three feature optimizations
+
+Source: `67709d608f1babaefd6b88f4e680f88c115b34f7`, with no local engine or
+build-system changes. The optimized Clang 22.1.8 symbol build matched the
+ordinary Release build on all three benchmark positions at depth 18 (score,
+nodes, PV and best move). Sampling repeated the earlier setup: three
+alternating runs per position, `cpu-clock:u` at 499 Hz, DWARF stacks, search
+worker only. Samples were counted once using inline frames and source lines.
+
+| CPU sample group | Startpos, depth 22 | Kiwipete, depth 20 |
+|---|---:|---:|
+| Accumulator weight updates | 24.9% (1,763) | 27.3% (1,943) |
+| Feature deltas | 17.2% (1,216) | 14.7% (1,048) |
+| Full feature enumeration on refresh | 5.1% (362) | 8.3% (595) |
+| Refresh membership and cache bookkeeping | 1.4% (98) | 2.5% (177) |
+| Snapshot construction | 1.6% (114) | 1.3% (91) |
+| First affine layer | 11.8% (838) | 11.1% (789) |
+| Other inference | 4.8% (341) | 4.6% (325) |
+| Other search/runtime | 33.1% (2,346) | 30.3% (2,162) |
+| **Worker samples across three runs** | **7,078** | **7,130** |
+| **Nodes per run** | **6,597,804** | **6,397,671** |
+
+Pawn-pair delta work fell from 4.0% to 1.5% on Startpos and from 2.3% to
+1.1% on Kiwipete. Total refresh share remained roughly unchanged (6.5% and
+10.8%, excluding weight updates). These are relative CPU shares, not
+isolated timings or substitutes for the strict Release A/B results.
+
+The accumulator kernel is now the largest measured hotspot. Its same-sign
+weight-row pair loop accounted for 1,541 of 1,763 update samples on Startpos
+and 1,682 of 1,943 on Kiwipete (about 87% of update samples, or 22–24% of all
+worker samples). Odd tails accounted for 126 and 149 update samples;
+setup/load/store for 64 and 80; 32 in each position were not assigned to a
+phase. By caller, incremental updates accounted for 1,451 and 1,333 samples,
+and refresh updates for 312 and 610, respectively. The next A/B should target
+the row-pair loop itself, for example by varying the register tile size while
+keeping the weight layout and wrapping arithmetic unchanged.
+
+## Follow-up: accumulator register tile size (not retained)
+
+The AVX-512 update kernel normally processes 1,024 lanes in two 16-register
+tiles. The candidates instead used four 8-register tiles or one 32-register
+tile, changing only the tile size. The weight layout and wrapping arithmetic
+were unchanged.
+
+Strict A/B against the current 16-register Release build:
+
+| Registers | Depth and rounds | Startpos | Kiwipete | Promotion | Overall |
+|---|---|---:|---:|---:|---:|
+| 8 | 18, eight rounds | +0.52% | +0.70% | +1.51% | +0.76% |
+| 8 | 20, four rounds | -0.54% | +1.86% | -2.81% | +0.27% |
+| 32 | 18, eight rounds | -10.18% | -11.93% | -12.46% | -11.69% |
+
+Both candidates passed exact NNUE and accumulator tests and matched search
+scores, node counts, PVs and best moves. In the disassembled Clang 22.1.8
+update function, 8, 16, and 32 registers yielded 0, 9, and 306 vector
+instructions with stack-pointer memory operands, respectively. These are
+static instruction counts, not measured execution counts. The 32-register
+build was consistently slower; the 8-register build had small aggregate
+gains but regressed on two positions at depth 20. The 16-register kernel was
+restored.
+
+## Follow-up: accumulator kernel microbenchmark
+
+The harness linked the unmodified Release NNUE library from `67709d6` and
+loaded the default network on the Ryzen 7 9800X3D under WSL2. It called
+`nnue_t::update()` on one aligned accumulator, pinned to logical CPU 4.
+Each update used either 2 removals and 2 additions or 8 removals and 8 additions,
+with no odd tails. Only the pool of eligible weight rows was varied. The
+deterministic trace drew distinct indices uniformly per update from the first
+N rows of the feature layer (`std::mt19937`, seed `435123`). The row pools
+below show nominal weight bytes; the streamed index trace was additional.
+
+For each case, one untimed warm-up pass preceded 262,144 timed updates. The
+table reports medians of five shuffled repeats. Linux PMU counters measured
+only the update loop, grouped without multiplexing. Each case checked a
+paired update against separate single-row updates and produced the same
+accumulator digest in all repeats.
+
+| Weight-row pool | 4 rows: ns / update | 4 rows: cycles / update | 4 rows: cache misses / update | 16 rows: ns / update | 16 rows: cycles / update | 16 rows: cache misses / update |
+|---|---:|---:|---:|---:|---:|---:|
+| 16 KiB | 16.1 | 82 | <0.1 | 46.3 | 240 | <0.1 |
+| 256 KiB | 23.2 | 120 | <0.1 | 71.0 | 365 | <0.1 |
+| 8 MiB | 48.0 | 243 | 55.4 | 156.6 | 805 | 189.9 |
+| 64 MiB | 83.0 | 428 | 63.1 | 267.8 | 1,381 | 225.2 |
+| 128.9 MiB (full layer) | 158.7 | 818 | 64.5 | 518.3 | 2,663 | 239.5 |
+
+Retired instructions stayed at 429 and 1,281 per update, respectively. With
+the full weight pool, median latency rose **9.9x** and **11.2x** over the
+16-KiB pool despite the same instruction count. This shows strong sensitivity
+to locality under random access. The hot case still includes loads and stores;
+the excess cycles are not a direct measurement of DRAM latency. The generic
+`cache-misses` event does not distinguish cache levels or TLB effects.
+
+These are synthetic kernel measurements, not search timings: actual search
+reuses features, varies delta sizes, and visits different accumulators. Before
+redesigning the kernel or weight layout, measure the weight-row reuse and
+delta sizes of real `startpos` and Kiwipete updates.
+
+## Follow-up: accumulator weight-row trace from search
+
+Source: `67709d6`, default network. A temporary Release build recorded the
+removed and added feature IDs for every call to the accumulator update
+kernel, including empty calls and cache refreshes. The traced searches matched
+the ordinary Release build exactly at Startpos depth 22 and Kiwipete depth 20
+(score, nodes, PV and best move). No NPS comparison used the trace build.
+
+| Update statistic | Startpos, depth 22 | Kiwipete, depth 20 |
+|---|---:|---:|
+| Calls (empty calls) | 10,524,810 (381,797) | 10,072,070 (229,441) |
+| Requested rows | 159,278,098 | 138,229,107 |
+| Distinct weight rows touched | 32,925 | 60,377 |
+| Mean rows per nonempty update | 15.7 | 14.0 |
+| Median / p90 / p99 rows per nonempty update | 13 / 27 / 69 | 11 / 24 / 70 |
+| Median update size, weighted by row requests | 17 | 16 |
+| Rows in same-sign pairs | 93.7% | 92.7% |
+
+No update requested the same row for both subtraction and addition.
+An offline pass counted distinct intervening row IDs for each repeat use, in
+the kernel's first-tile row order. The median reuse distance was **137** rows
+on Startpos and **199** on Kiwipete; p90 was **853** and **1,606**. First
+touches were excluded from percentiles but counted as misses in the table.
+The analyzer matched an independent brute-force LRU implementation on a
+deterministic test trace.
+
+| Idealized fully associative cache, weights only | Startpos hit rate | Kiwipete hit rate |
+|---|---:|---:|
+| 16 rows (16 KiB) | 1.8% | 1.9% |
+| 48 rows (48 KiB) | 17.1% | 16.3% |
+| 256 rows (256 KiB) | 66.3% | 55.6% |
+| 1,024 rows (1 MiB) | 92.0% | 84.6% |
+| 8,192 rows (8 MiB) | 99.6% | 98.1% |
+
+The model counts one reference per requested 1-KiB row, not two separate
+512-byte tile passes. Its hit rates are not hardware measurements: they omit
+cache associativity, other search data, TLB activity, and hardware prefetch.
+Search has far more reuse than the full-table random microbenchmark, but the
+16-KiB case is also unrepresentative. The 16-row/update case is a useful
+center for subsequent kernel tests; a replay of real row sequences would
+preserve the locality and the long tail of update sizes.
+
+The session preserves gzip-compressed replay excerpts with 262,144 consecutive
+updates per position, starting at call 5,250,000 for Startpos and 5,000,000 for
+Kiwipete (zero-based). Each little-endian record contains `uint16` removal and
+addition counts, then that many `uint32` feature IDs, removals first. The
+excerpts are from the middle of these runs, not a random sample of all depths.
+
+## Follow-up: real-trace replay and two-pair loop unrolling (not retained)
+
+The replay driver links the Release NNUE, Core, and Types libraries and calls
+the update kernel in trace order, with the original removal/addition sizes
+and feature IDs. It reuses one aligned accumulator, checks the digest of all
+lanes at every 1,024th update outside the timed replay, and excludes trace
+parsing and network loading. The driver accepts one decompressed replay file.
+Build it with the module map and Release flags used by the NNUE test target and
+run it from `src/` so the default network path resolves.
+
+The candidate asked Clang 22.1.8 to unroll the outer same-sign row-pair loop
+by two, without otherwise changing the kernel. On logical CPU 4, runs
+alternated baseline and candidate order over eight process pairs per
+position. Each process did two warm-ups and three timed passes.
+
+| Replay | Baseline ns / update | Unrolled ns / update | Median paired throughput change |
+|---|---:|---:|---:|
+| Startpos | 93.18 | 101.27 | -8.96% |
+| Kiwipete | 103.05 | 109.95 | -4.76% |
+
+The update function grew from 2,383 to 4,473 bytes and its static count of
+vector instructions with stack-pointer memory operands rose from 9 to 20.
+All replay checkpoint digests and NNUE tests matched. The strict depth-18
+search A/B over eight rounds matched scores, node counts, PVs and best moves,
+with throughput changes of -2.40% on Startpos, +0.28% on Kiwipete, -0.07% on
+the promotion position, and -0.22% overall. The replay exposed a clear kernel
+regression, but its magnitude and per-position direction do not reliably
+predict full search, which also visits different accumulator frames. The
+unrolled kernel was not retained.
+
+## Follow-up: native accumulator weight layout (not retained)
+
+Both candidates kept feature weights in file order in memory and loaded each
+32-byte segment with sign extension to 32 `int16` lanes (`vpmovsxbw`). The
+paired variant kept the same-sign pairs and mixed-sign tail; the single-row
+variant applied each row directly and had no odd-tail path. Both kept the
+16-register tile, network file format, and wrapping accumulator arithmetic.
+
+The same CPU-pinned real-trace replay protocol gave these median paired
+throughput changes versus the permuted-layout baseline:
+
+| Variant | Startpos replay | Kiwipete replay |
+|---|---:|---:|
+| Native layout, paired rows | -9.84% | -8.53% |
+| Native layout, single rows | -7.54% | -8.27% |
+
+Strict Release search A/B at depth 18 over eight rounds per variant:
+
+| Variant | Startpos | Kiwipete | Promotion | Overall |
+|---|---:|---:|---:|---:|
+| Native layout, paired rows | -2.90% | -0.52% | -1.80% | -1.08% |
+| Native layout, single rows | -1.18% | -1.30% | -2.76% | -1.45% |
+
+Both variants matched the replay checkpoint digests, exact NNUE tests, and
+search scores, node counts, PVs and best moves. Clang 22.1.8 folded the loads
+into memory-operand `vpmovsxbw` instructions. Neither variant used vector
+instructions with stack-pointer memory operands, yet both were slower.
+The load-time permutation and `maddubs` kernel were restored.
