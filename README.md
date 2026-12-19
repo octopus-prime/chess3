@@ -274,7 +274,9 @@ greater selective depth. Nominal depth is not a guarantee that every line is
 searched that deeply; quiet sacrifices and zugzwang remain potential weaknesses.
 
 - Reverse futility pruning applies at Non-PV nodes through depth seven, outside
-  check and decisive beta windows, with an `80 * depth` centipawn margin.
+  check and decisive beta windows, with a `125 * depth` margin. When the score
+  clears the margin, the generator stops at the first legal move instead of
+  building a complete list; if there is none, the node is a stalemate.
 - Null-move pruning requires a Non-PV node at depth three or greater, outside
   check, a non-decisive beta, a preceding real move, non-pawn/non-king material,
   more than eight legal moves, and static evaluation at least beta. Its reduction
@@ -408,6 +410,17 @@ returns on EOF or `quit`; it does not terminate the hosting process.
 CTest labels `types`, `core`, `nnue`, and `engine` group tests by library.
 Set `BUILD_TESTING=OFF` to omit all four test executables.
 
+For move-generation diagnostics, configure a separate Release build with
+`-DCHESS_MOVEGEN_STATS=ON`. Each UCI search reports `info string movegen` before
+`bestmove`. `full_lists` counts lists generated in the ordinary main-search
+path, including `in_check` lists. `reverse_futility` counts cutoffs that only
+needed a legal-move existence check, before full generation. `null_cutoffs`
+counts returns after full generation but before ordering (`null_attempts`
+counts tried null moves). `tt_move_cutoffs`, `tactical_cutoffs`, and `killer_cutoffs`
+count non-check cutoffs in the first three ordering phases, before the normal
+quiet phase. Root setup, PV extraction, and quiescence are not counted.
+The option is off by default; measure throughput with a non-instrumented build.
+
 ## NNUE network
 
 The evaluator uses the unmodified Stockfish network
@@ -465,8 +478,7 @@ the affected perspective. Null moves reuse unchanged feature sums and select
 the opposite perspective. Search resets the stack before each run, and PV
 extraction leaves it untouched.
 
-This deliberately derives dirty features at evaluation time rather than adding
-Stockfish-style dirty records to Core move execution; perft is unchanged.
+Feature changes are derived at evaluation time, not during Core move execution.
 On AVX-512 VBMI builds, a delta with one or two changed squares groups each
 square's rays and knight jumps into a SIMD vector. It finds the nearest
 blockers, filters piece combinations that have no threat feature, and detects
@@ -482,6 +494,9 @@ Compare two engine builds with identical fixed-depth searches:
 python3 scripts/benchmark_search.py /path/to/baseline/chess3 /path/to/candidate/chess3 \
     --depth 18 --rounds 8
 ```
+
+The [search CPU profile](docs/search-cpu-profile.md) records the baseline
+hotspots and setup for the next NNUE experiment.
 
 The script alternates execution order on three positions, requires identical
 scores, node counts, PVs, and best moves, and reports throughput using total
@@ -504,8 +519,9 @@ changed.
 Evaluation matches Stockfish's raw `Network::evaluate()` integer result, including
 its output scaling; Stockfish's additional evaluation/search adjustments are not
 applied. AVX-512 VNNI is used for dense inference. The first affine layer detects
-nonzero four-byte input groups with SIMD masks and visits only those groups;
-zero groups contribute nothing and require no weight loads.
+nonzero four-byte input groups with SIMD masks and compacts their indices.
+It processes pairs of indices into independent VNNI partial sums, then adds
+the sums together. Zero groups require no weight loads.
 
 The checked-in reference fixtures in [reference_positions.hpp](test/nnue/reference_positions.hpp)
 were generated from Stockfish revision `84eda064` and this exact network.

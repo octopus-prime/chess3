@@ -57,6 +57,18 @@ private:
     std::chrono::steady_clock::time_point _end;
     size_t _node_limit = std::numeric_limits<size_t>::max();
     std::stop_token _stop;
+#ifdef CHESS_MOVEGEN_STATS
+    struct {
+        size_t full_lists{};
+        size_t in_check{};
+        size_t reverse_futility{};
+        size_t null_attempts{};
+        size_t null_cutoffs{};
+        size_t tt_move_cutoffs{};
+        size_t tactical_cutoffs{};
+        size_t killer_cutoffs{};
+    } _movegen_stats;
+#endif
 };
 
 } // namespace chess

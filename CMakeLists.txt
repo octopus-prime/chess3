@@ -59,6 +59,10 @@ target_sources(chess_nnue
 )
 
 add_library(chess_engine STATIC)
+option(CHESS_MOVEGEN_STATS "Report main-search move-generation counters in UCI output" OFF)
+if(CHESS_MOVEGEN_STATS)
+    target_compile_definitions(chess_engine PRIVATE CHESS_MOVEGEN_STATS)
+endif()
 find_package(Threads REQUIRED)
 target_link_libraries(chess_engine PUBLIC chess_core chess_nnue Threads::Threads)
 add_dependencies(chess_engine chess_nnue)

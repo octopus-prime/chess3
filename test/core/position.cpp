@@ -29,6 +29,7 @@ bool test_en_passant_generation();
 bool test_pinned_pawn_generation();
 bool test_promotion_generation();
 bool test_tactical_generation();
+bool test_has_legal_move();
 constexpr bool test_tactical_query();
 bool test_check_queries();
 bool test_see();
@@ -87,6 +88,7 @@ bool run_position_tests() {
     passed &= test_support::check(test_pinned_pawn_generation(), "pinned-pawn generation");
     passed &= test_support::check(test_promotion_generation(), "SIMD promotion generation");
     passed &= test_support::check(test_tactical_generation(), "captures and promotions generation");
+    passed &= test_has_legal_move();
     passed &= test_support::check(test_tactical_query(), "tactical move classification");
     passed &= test_support::check(test_check_queries(), "position and move check queries");
     passed &= test_support::check(test_see(), "static exchange evaluation");
@@ -1119,6 +1121,33 @@ bool test_see() {
         const position_t position{test.fen};
         passed &= test_support::check(position.see(test.move) == test.expected,
                                       "SEE returns expected material balance");
+    }
+    return passed;
+}
+
+bool test_has_legal_move() {
+    struct case_t {
+        std::string_view fen;
+        size_t moves;
+    };
+    constexpr std::array cases{
+        case_t{"k7/8/1QK5/8/8/8/8/8 b - - 0 1", 0},
+        case_t{"k7/1Q6/2K5/8/8/8/8/8 b - - 0 1", 0},
+        case_t{"8/8/8/8/3b4/1b6/1Pk5/K7 w - - 0 1", 0},
+        case_t{"8/8/4p3/3pP3/8/1b6/2k5/K7 w - - 0 1", 0},
+        case_t{"8/8/4p3/3pP3/8/1b6/2k5/K7 w - d6 0 1", 1},
+        case_t{"8/7P/8/8/8/1b6/2k5/K7 w - - 0 1", 4},
+        case_t{"r6K/4P3/4n3/8/8/3b4/8/k7 w - - 0 1", 4},
+    };
+    bool passed = true;
+    for (const auto& test : cases) {
+        const position_t position{test.fen};
+        std::array<move_t, 256> buffer;
+        const auto count = position.generate_all_moves(buffer).size();
+        if (count != test.moves)
+            std::cerr << test.fen << ": expected " << test.moves << " moves, got " << count << '\n';
+        passed &= test_support::check(count == test.moves, "legal-move probe fixture move count");
+        passed &= test_support::check(position.has_legal_move() == (test.moves != 0), test.fen);
     }
     return passed;
 }

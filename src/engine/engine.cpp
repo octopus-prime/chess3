@@ -101,6 +101,9 @@ score_t engine_t::run(const ply_t max_depth, const std::chrono::steady_clock::du
     std::array<chess::move_t, 256> buffer;
     char output[2048];
     _nodes = 0;
+#ifdef CHESS_MOVEGEN_STATS
+    _movegen_stats = {};
+#endif
     _end = start + duration;
     _evaluator.reset_stack();
     _stop = stop;
@@ -137,6 +140,15 @@ score_t engine_t::run(const ply_t max_depth, const std::chrono::steady_clock::du
     }
     while (wait_for_stop && !_stop.stop_requested())
         std::this_thread::sleep_for(milliseconds{1});
+#ifdef CHESS_MOVEGEN_STATS
+    const auto& stats = _movegen_stats;
+    const char* out_stats = std::format_to(output,
+        "info string movegen full_lists {} in_check {} reverse_futility {} "
+        "null_attempts {} null_cutoffs {} tt_move_cutoffs {} tactical_cutoffs {} killer_cutoffs {}\n",
+        stats.full_lists, stats.in_check, stats.reverse_futility, stats.null_attempts,
+        stats.null_cutoffs, stats.tt_move_cutoffs, stats.tactical_cutoffs, stats.killer_cutoffs);
+    std::fwrite(output, sizeof(char), size_t(out_stats - output), stdout);
+#endif
     const char* out_best = best_move == move_t{}
         ? std::format_to(output, "bestmove 0000\n")
         : std::format_to(output, "bestmove {}\n", best_move);
@@ -206,20 +218,39 @@ score_t engine_t::search(ply_t depth, ply_t height, score_t alpha, score_t beta)
     }
     const score_t original_alpha = alpha;
 
+    const bool can_reverse_futility = !PV && !in_check && depth <= 7 && !beta.decisive();
+    score_t static_eval{DRAW};
+    if (can_reverse_futility) {
+        static_eval = evaluate();
+        if (static_eval - 125 * depth >= beta) {
+            if (!_position.has_legal_move())
+                return DRAW;
+#ifdef CHESS_MOVEGEN_STATS
+            ++_movegen_stats.reverse_futility;
+#endif
+            return static_eval;
+        }
+    }
+
     std::array<move_t, 256> buffer;
     const std::span<move_t> moves = _position.generate_all_moves(buffer);
+#ifdef CHESS_MOVEGEN_STATS
+    ++_movegen_stats.full_lists;
+    _movegen_stats.in_check += in_check;
+#endif
 
     if (moves.empty())
         return in_check ? score_e(MIN + height) : DRAW;
 
-    const score_t static_eval = in_check ? score_t{DRAW} : evaluate();
-    if (!PV && !in_check && depth <= 7 && !beta.decisive() &&
-        static_eval - 125 * depth >= beta)
-        return static_eval;
+    if (!in_check && !can_reverse_futility)
+        static_eval = evaluate();
 
     // Null Move Pruning
     {
         if (!PV && depth >= 3 && !in_check && !beta.decisive() && _position.last_move() != move_t{} && !(_position.by(_position.side()) & ~_position.by(_position.side(), P, K)).empty() && moves.size() > 8 && static_eval >= beta) {
+#ifdef CHESS_MOVEGEN_STATS
+            ++_movegen_stats.null_attempts;
+#endif
             const int R = std::min(int{depth} - 1, 2 + depth / 3 +
                 std::min((int(static_eval) - int(beta)) / 200, 3));
             _position.do_null_move();
@@ -229,8 +260,12 @@ score_t engine_t::search(ply_t depth, ply_t height, score_t alpha, score_t beta)
             _position.undo_null_move();
             if (score.ignore())
                 return IGNORE;
-            if (score >= beta)
+            if (score >= beta) {
+#ifdef CHESS_MOVEGEN_STATS
+                ++_movegen_stats.null_cutoffs;
+#endif
                 return beta;
+            }
         }
     }
 
@@ -296,6 +331,13 @@ score_t engine_t::search(ply_t depth, ply_t height, score_t alpha, score_t beta)
             return IGNORE;
 
         if (score >= beta) {
+#ifdef CHESS_MOVEGEN_STATS
+            if (!in_check) {
+                _movegen_stats.tt_move_cutoffs += sorter.current_phase == 0;
+                _movegen_stats.tactical_cutoffs += sorter.current_phase == 1;
+                _movegen_stats.killer_cutoffs += sorter.current_phase == 2;
+            }
+#endif
             _transposition.put(_position.hash(), move, beta, LOWER, depth, height);
             if (!_position.tactical(move)) {
                 _killer.put(move, height);

@@ -73,6 +73,7 @@ struct position_t final {
 
   std::span<move_t> generate_all_moves(const std::span<move_t, 256> buffer) const noexcept;
   std::span<move_t> generate_tactical_moves(const std::span<move_t, 256> buffer) const noexcept;
+  bool has_legal_move() const noexcept;
   std::tuple<squares_t, squares_t> find_snipers_and_blockers(const side_t side) const noexcept;
 
   constexpr void do_move(const move_t move) noexcept;
@@ -82,8 +83,8 @@ struct position_t final {
 
 private:
   constexpr uint8_t find_repetitions(const hash_t hash, const uint8_t halfmove) const noexcept;
-  std::span<move_t> generate_moves(const squares_t filter, const squares_t pawn_filter,
-                                 const std::span<move_t, 256> buffer) const noexcept;
+  template<bool FirstOnly>
+  size_t generate_moves(squares_t filter, squares_t pawn_filter, std::span<move_t> buffer) const noexcept;
 
   std::array<piece_t, MAX_SQUARE> _piece_at_square;
   std::array<squares_t, MAX_TYPE> _occupied_by_type;

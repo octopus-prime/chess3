@@ -110,30 +110,48 @@ void affine(const uint8_t (&input)[Inputs], const int8_t (&weights)[Inputs / 4][
             const int32_t (&biases)[32], int32_t (&output)[32]) noexcept {
     auto low = _mm512_load_si512(biases);
     auto high = _mm512_load_si512(biases + 16);
-    const auto accumulate = [&](const size_t i, const uint32_t word) {
+    const auto accumulate = [&](const size_t i, const uint32_t word,
+                                __m512i& sum_low, __m512i& sum_high) {
         const auto value = _mm512_set1_epi32(std::bit_cast<int32_t>(word));
-        low = _mm512_dpbusd_epi32(low, value, _mm512_load_si512(weights[i][0]));
-        high = _mm512_dpbusd_epi32(high, value, _mm512_load_si512(weights[i][16]));
+        sum_low = _mm512_dpbusd_epi32(sum_low, value, _mm512_load_si512(weights[i][0]));
+        sum_high = _mm512_dpbusd_epi32(sum_high, value, _mm512_load_si512(weights[i][16]));
     };
     if constexpr (Inputs == L1) {
+        auto low_second = _mm512_setzero_si512();
+        auto high_second = _mm512_setzero_si512();
+        std::array<uint32_t, Inputs / 4> indices;
+        size_t count = 0;
+        auto group_indices = _mm512_setr_epi32(0, 1, 2, 3, 4, 5, 6, 7,
+                                              8, 9, 10, 11, 12, 13, 14, 15);
         // Each mask bit selects one nonzero four-byte VNNI input group.
         for (size_t base = 0; base < Inputs / 4; base += 16) {
-            uint32_t nonzero = _mm512_cmpneq_epi32_mask(
+            const auto nonzero = _mm512_cmpneq_epi32_mask(
                 _mm512_load_si512(input + 4 * base), _mm512_setzero_si512());
-            while (nonzero) {
-                const size_t i = base + std::countr_zero(nonzero);
-                nonzero &= nonzero - 1;
-                uint32_t word;
-                std::memcpy(&word, input + 4 * i, sizeof(word));
-                accumulate(i, word);
-            }
+            _mm512_mask_compressstoreu_epi32(indices.data() + count, nonzero, group_indices);
+            count += std::popcount(nonzero);
+            group_indices = _mm512_add_epi32(group_indices, _mm512_set1_epi32(16));
         }
+        const auto next = [&](const size_t index, __m512i& sum_low, __m512i& sum_high) {
+            const size_t i = indices[index];
+            uint32_t word;
+            std::memcpy(&word, input + 4 * i, sizeof(word));
+            accumulate(i, word, sum_low, sum_high);
+        };
+        size_t index = 0;
+        for (; index + 1 < count; index += 2) {
+            next(index, low, high);
+            next(index + 1, low_second, high_second);
+        }
+        if (index < count)
+            next(index, low, high);
+        low = _mm512_add_epi32(low, low_second);
+        high = _mm512_add_epi32(high, high_second);
     } else {
         for (size_t i = 0; i < Inputs / 4; ++i) {
             uint32_t word;
             std::memcpy(&word, input + 4 * i, sizeof(word));
             if (word != 0)
-                accumulate(i, word);
+                accumulate(i, word, low, high);
         }
     }
     _mm512_store_si512(output, low);

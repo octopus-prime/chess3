@@ -78,17 +78,23 @@ size_t splat_promotions(const int16_t offset, const square_t to, const std::span
 
 std::span<move_t> position_t::generate_all_moves(const std::span<move_t, 256> buffer) const noexcept {
     const squares_t all_targets = ~by(side());
-    return generate_moves(all_targets, all_targets, buffer);
+    return buffer.first(generate_moves<false>(all_targets, all_targets, buffer));
 }
 
 std::span<move_t> position_t::generate_tactical_moves(const std::span<move_t, 256> buffer) const noexcept {
     const squares_t captures = by(~side());
     const squares_t promotion_rank{side() == WHITE ? _8 : _1};
-    return generate_moves(captures, captures | en_passant() | promotion_rank, buffer);
+    return buffer.first(generate_moves<false>(captures, captures | en_passant() | promotion_rank, buffer));
 }
 
-std::span<move_t> position_t::generate_moves(const squares_t filter, const squares_t pawn_filter,
-                                           const std::span<move_t, 256> buffer) const noexcept {
+bool position_t::has_legal_move() const noexcept {
+    const squares_t targets = ~by(side());
+    return generate_moves<true>(targets, targets, {}) != 0;
+}
+
+template<bool FirstOnly>
+size_t position_t::generate_moves(const squares_t filter, const squares_t pawn_filter,
+                                  const std::span<move_t> buffer) const noexcept {
     using namespace attacks::lookup;
 
     const side_t side = this->side();
@@ -97,21 +103,56 @@ std::span<move_t> position_t::generate_moves(const squares_t filter, const squar
     const squares_t enemies = by(~side);
     const squares_t us = by(side);
     const square_t ksq = by(side, K).front();
-    const squares_t attacked = attacked_by(~side);
-
     squares_t targets = filter;
     squares_t pawn_targets = pawn_filter;
     size_t count{};
+    const auto batch = [&](const auto splat, const auto origin, const squares_t destinations) {
+        if constexpr (FirstOnly) {
+            return !destinations.empty();
+        } else {
+            count += splat(origin, destinations, buffer.subspan(count));
+            return false;
+        }
+    };
+    const auto promotions = [&](const int16_t offset, const squares_t destinations) {
+        for (const square_t to : destinations)
+            count += splat_promotions(offset, to, buffer.subspan(count));
+    };
 
-    count += splat_leapers(ksq, king(ksq) & targets & ~attacked, buffer.subspan(count));
+    squares_t attacked;
+    if constexpr (FirstOnly) {
+        if (_checkers.empty()) {
+            const squares_t pawns = by(side, P);
+            const squares_t pushable = pawns & (side == WHITE ? empty >> 8 : empty << 8);
+            if (pushable) {
+                // Removing the pawn is a sufficient safety check; a push that
+                // maintains a blocking line is handled by the normal pin logic.
+                const squares_t without_pawn = occupied & ~squares_t{pushable.front()};
+                if (!(rook(ksq, without_pawn) & by(~side, R, Q)) &&
+                    !(bishop(ksq, without_pawn) & by(~side, B, Q)))
+                    return 1;
+            }
+        }
+        const squares_t without_king = occupied & ~squares_t{ksq};
+        for (const square_t to : king(ksq) & targets)
+            if (!(king(to) & by(~side, K)) && !(knight(to) & by(~side, N)) &&
+                !(pawn(to, side) & by(~side, P)) &&
+                !(rook(to, without_king) & by(~side, R, Q)) &&
+                !(bishop(to, without_king) & by(~side, B, Q)))
+                return 1;
+    } else {
+        attacked = attacked_by(~side);
+        batch(splat_leapers, ksq, king(ksq) & targets & ~attacked);
+    }
 
     if (_checkers.size() > 1)
-        return buffer.first(count);
+        return count;
 
     if (_checkers.size() == 1) {
         targets &= line(ksq, _checkers.front());
         pawn_targets &= line(ksq, _checkers.front());
-    } else if (filter == ~us) {
+    } else if (!FirstOnly && filter == ~us) {
+        // A legal orthodox castle already implies a legal king move to its transit square.
         if (side == WHITE) {
             if ((castling() & squares_t{h1}) && !(by() & squares_t{f1, g1}) && !(attacked & squares_t{e1, f1, g1}))
                 buffer[count++] = {e1, g1};
@@ -128,7 +169,8 @@ std::span<move_t> position_t::generate_moves(const squares_t filter, const squar
     const auto [snipers, pinned] = find_snipers_and_blockers(side);
 
     for (const square_t from : by(side, N) & ~pinned)
-        count += splat_leapers(from, knight(from) & targets, buffer.subspan(count));
+        if (batch(splat_leapers, from, knight(from) & targets))
+            return 1;
 
     const auto find_valid = [&](const square_t from, squares_t valid) {
         if (pinned[from]) {
@@ -144,13 +186,16 @@ std::span<move_t> position_t::generate_moves(const squares_t filter, const squar
     };
 
     for (const square_t from : by(side, B))
-        count += splat_sliders(from, bishop(from, occupied) & find_valid(from, targets), buffer.subspan(count));
+        if (batch(splat_sliders, from, bishop(from, occupied) & find_valid(from, targets)))
+            return 1;
 
     for (const square_t from : by(side, R))
-        count += splat_sliders(from, rook(from, occupied) & find_valid(from, targets), buffer.subspan(count));
+        if (batch(splat_sliders, from, rook(from, occupied) & find_valid(from, targets)))
+            return 1;
 
     for (const square_t from : by(side, Q))
-        count += splat_queens(from, queen(from, occupied) & find_valid(from, targets), buffer.subspan(count));
+        if (batch(splat_queens, from, queen(from, occupied) & find_valid(from, targets)))
+            return 1;
 
     const squares_t pawns = by(side, P) & ~pinned;
 
@@ -159,19 +204,18 @@ std::span<move_t> position_t::generate_moves(const squares_t filter, const squar
         const squares_t push2 = ((pawns & squares_t{_2}) << 8 & empty) << 8 & empty & pawn_targets;
         const squares_t left  = (pawns << 7) & ~squares_t{h} & enemies & pawn_targets;
         const squares_t right = (pawns << 9) & ~squares_t{a} & enemies & pawn_targets;
-        count += splat_pawns(-7, left & ~squares_t{_8}, buffer.subspan(count));
-        count += splat_pawns(-9, right & ~squares_t{_8}, buffer.subspan(count));
-        count += splat_pawns(-8, push1 & ~squares_t{_8}, buffer.subspan(count));
-        count += splat_pawns(-16, push2, buffer.subspan(count));
-
-        for (const square_t to : left & squares_t{_8})
-            count += splat_promotions(-7, to, buffer.subspan(count));
-
-        for (const square_t to : right & squares_t{_8})
-            count += splat_promotions(-9, to, buffer.subspan(count));
-
-        for (const square_t to : push1 & squares_t{_8})
-            count += splat_promotions(-8, to, buffer.subspan(count));
+        if constexpr (FirstOnly) {
+            if (left | right | push1 | push2)
+                return 1;
+        } else {
+            batch(splat_pawns, -7, left & ~squares_t{_8});
+            batch(splat_pawns, -9, right & ~squares_t{_8});
+            batch(splat_pawns, -8, push1 & ~squares_t{_8});
+            batch(splat_pawns, -16, push2);
+            promotions(-7, left & squares_t{_8});
+            promotions(-9, right & squares_t{_8});
+            promotions(-8, push1 & squares_t{_8});
+        }
 
         for (const square_t from : by(side, P) & pinned) {
             const squares_t pawns{from};
@@ -181,30 +225,32 @@ std::span<move_t> position_t::generate_moves(const squares_t filter, const squar
             const squares_t left  = (pawns << 7) & ~squares_t{h} & enemies;
             const squares_t right = (pawns << 9) & ~squares_t{a} & enemies;
             const squares_t moves = (push1 | push2 | left | right) & valid;
-            count += splat_leapers(from, moves & ~squares_t{_8}, buffer.subspan(count));
-            // for (const square_t to : moves & ~squares_t{_8})
-            //     buffer[count++] = {from, to};
-            for (const square_t to : moves & squares_t{_8})
-                count += splat_promotions(from - to, to, buffer.subspan(count));
+            if constexpr (FirstOnly) {
+                if (moves)
+                    return 1;
+            } else {
+                batch(splat_leapers, from, moves & ~squares_t{_8});
+                for (const square_t to : moves & squares_t{_8})
+                    count += splat_promotions(from - to, to, buffer.subspan(count));
+            }
         }
     } else {
         const squares_t push1 = (pawns >> 8) & empty & pawn_targets;
         const squares_t push2 = ((pawns & squares_t{_7}) >> 8 & empty) >> 8 & empty & pawn_targets;
         const squares_t left  = (pawns >> 9) & ~squares_t{h} & enemies & pawn_targets;
         const squares_t right = (pawns >> 7) & ~squares_t{a} & enemies & pawn_targets;
-        count += splat_pawns(+9, left & ~squares_t{_1}, buffer.subspan(count));
-        count += splat_pawns(+7, right & ~squares_t{_1}, buffer.subspan(count));
-        count += splat_pawns(+8, push1 & ~squares_t{_1}, buffer.subspan(count));
-        count += splat_pawns(+16, push2, buffer.subspan(count));
-
-        for (const square_t to : left & squares_t{_1})
-            count += splat_promotions(+9, to, buffer.subspan(count));
-
-        for (const square_t to : right & squares_t{_1})
-            count += splat_promotions(+7, to, buffer.subspan(count));
-
-        for (const square_t to : push1 & squares_t{_1})
-            count += splat_promotions(+8, to, buffer.subspan(count));
+        if constexpr (FirstOnly) {
+            if (left | right | push1 | push2)
+                return 1;
+        } else {
+            batch(splat_pawns, +9, left & ~squares_t{_1});
+            batch(splat_pawns, +7, right & ~squares_t{_1});
+            batch(splat_pawns, +8, push1 & ~squares_t{_1});
+            batch(splat_pawns, +16, push2);
+            promotions(+9, left & squares_t{_1});
+            promotions(+7, right & squares_t{_1});
+            promotions(+8, push1 & squares_t{_1});
+        }
 
         for (const square_t from : by(side, P) & pinned) {
             const squares_t pawns{from};
@@ -214,11 +260,14 @@ std::span<move_t> position_t::generate_moves(const squares_t filter, const squar
             const squares_t left  = (pawns >> 9) & ~squares_t{h} & enemies;
             const squares_t right = (pawns >> 7) & ~squares_t{a} & enemies;
             const squares_t moves = (push1 | push2 | left | right) & valid;
-            count += splat_leapers(from, moves & ~squares_t{_1}, buffer.subspan(count));
-            // for (const square_t to : moves & ~squares_t{_1})
-            //     buffer[count++] = {from, to};
-            for (const square_t to : moves & squares_t{_1})
-                count += splat_promotions(from - to, to, buffer.subspan(count));
+            if constexpr (FirstOnly) {
+                if (moves)
+                    return 1;
+            } else {
+                batch(splat_leapers, from, moves & ~squares_t{_1});
+                for (const square_t to : moves & squares_t{_1})
+                    count += splat_promotions(from - to, to, buffer.subspan(count));
+            }
         }
     }
 
@@ -233,11 +282,14 @@ std::span<move_t> position_t::generate_moves(const squares_t filter, const squar
             const squares_t occ = (occupied & ~squares_t{psq, from}) | squares_t{to};
             if (!(rook(ksq, occ) & by(~side, R, Q)).empty() || !(bishop(ksq, occ) & by(~side, B, Q)).empty())
                 continue;
-            buffer[count++] = {from, to};
+            if constexpr (FirstOnly)
+                return 1;
+            else
+                buffer[count++] = {from, to};
         }
     }
 
-    return buffer.first(count);
+    return count;
 }
 
 std::tuple<squares_t, squares_t> position_t::find_snipers_and_blockers(const side_t side) const noexcept {
