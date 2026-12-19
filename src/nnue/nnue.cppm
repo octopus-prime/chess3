@@ -42,6 +42,8 @@ uint32_t pair_index(square_t king, square_t from, square_t to, side_t color,
                     side_t paired_color, side_t perspective) noexcept;
 std::array<std::span<uint32_t>, 2> active_features(
     const position_t& position, std::span<feature_buffer_t, 2> buffers) noexcept;
+std::span<uint32_t> active_features(const position_t& position, side_t side,
+                                    feature_buffer_t& buffer) noexcept;
 
 struct feature_state_t final {
     explicit feature_state_t(const position_t& position) noexcept;

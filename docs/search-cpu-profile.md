@@ -187,3 +187,23 @@ Both variants matched the baseline's search scores, node counts, PVs, and
 best moves. Accumulator lane checks also matched full rebuilds, including a
 pawn-on-pawn capture checked in both directions. The retained variant improved
 aggregate throughput at both depths, but not every individual position.
+
+## Follow-up: single-perspective refresh enumeration (retained)
+
+When exactly one perspective can be updated incrementally, the evaluator now
+enumerates full features only for the other perspective. If both require a
+refresh, a single shared traversal still builds both feature lists. The cache's
+membership diff and accumulator math are unchanged.
+
+Strict A/B against the non-instrumented Release build with changed-pawn
+traversal and reused orientation:
+
+| Depth and rounds | Startpos | Kiwipete | Promotion | Overall |
+|---|---:|---:|---:|---:|
+| 18, eight rounds | +0.92% | +1.71% | -2.05% | +1.14% |
+| 20, four rounds | +1.47% | +0.68% | +2.59% | +1.26% |
+
+Single-perspective enumeration returned the same feature indices in the same
+order as dual-perspective enumeration for both sides on the Stockfish
+reference positions. Search scores, node counts, PVs, and best moves matched
+in every A/B run.

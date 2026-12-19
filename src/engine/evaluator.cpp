@@ -52,7 +52,10 @@ score_t evaluator_t::evaluate_incremental(const position_t& position) noexcept {
             incremental[side] = ancestor < _height && previous.state &&
                 nnue::compatible(*previous.state, state, side);
         std::array<std::span<uint32_t>, 2> features;
-        if (!incremental[WHITE] || !incremental[BLACK])
+        if (incremental[WHITE] != incremental[BLACK]) {
+            const auto side = incremental[WHITE] ? BLACK : WHITE;
+            features[side] = nnue::active_features(position, side, _features[side]);
+        } else if (!incremental[WHITE])
             features = nnue::active_features(position, _features);
         std::array<std::array<std::span<uint32_t>, 2>, 2> changes;
         if (incremental[WHITE] || incremental[BLACK])

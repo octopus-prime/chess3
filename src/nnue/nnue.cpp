@@ -235,8 +235,10 @@ uint32_t pair_index(const square_t king, const square_t from, const square_t to,
     return oriented_pair_index(orientation(king, perspective), from, to, color, paired_color, perspective);
 }
 
-std::array<std::span<uint32_t>, 2> active_features(
-    const position_t& position, const std::span<feature_buffer_t, 2> buffers) noexcept {
+template<size_t N>
+static std::array<std::span<uint32_t>, 2> enumerate_features(
+    const position_t& position, const std::array<side_t, N>& perspectives,
+    const std::array<std::span<uint32_t>, 2>& buffers) noexcept {
     std::array<size_t, 2> counts{};
     const square_t kings[] = {position.by(WHITE, K).front(), position.by(BLACK, K).front()};
     const uint8_t flips[] = {
@@ -253,7 +255,7 @@ std::array<std::span<uint32_t>, 2> active_features(
     assert(occupied.size() <= 32 && position.by(P).size() <= 16);
     for (const square_t from : occupied) {
         const auto piece = position.at(from);
-        for (const side_t side : {WHITE, BLACK})
+        for (const auto side : perspectives)
             buffers[side][counts[side]++] =
                 make_index(kings[side], from, piece, side, psq_blocks[side]);
         if (piece.type() == K)
@@ -273,7 +275,7 @@ std::array<std::span<uint32_t>, 2> active_features(
             const int mapped = target_map[type - 1][target.type() - 1];
             if (mapped < 0)
                 continue;
-            for (const side_t side : {WHITE, BLACK}) {
+            for (const auto side : perspectives) {
                 const auto oriented_to = uint8_t(to) ^ flips[side];
                 if (oriented_from[side] < oriented_to && type == target.type() &&
                     (piece.side() != target.side() || type != P))
@@ -292,12 +294,24 @@ std::array<std::span<uint32_t>, 2> active_features(
     for (const square_t from : position.by(P)) {
         pawns.reset(from);
         for (const square_t to : pawns & pawn_pair_files[from.file()])
-            for (const side_t side : {WHITE, BLACK})
+            for (const auto side : perspectives)
                 buffers[side][counts[side]++] = pair_index(
                     kings[side], from, to, position.at(from).side(), position.at(to).side(), side);
     }
-    return {std::span{buffers[WHITE]}.first(counts[WHITE]),
-            std::span{buffers[BLACK]}.first(counts[BLACK])};
+    return {buffers[WHITE].first(counts[WHITE]), buffers[BLACK].first(counts[BLACK])};
+}
+
+std::array<std::span<uint32_t>, 2> active_features(
+    const position_t& position, const std::span<feature_buffer_t, 2> buffers) noexcept {
+    return enumerate_features(position, std::array<side_t, 2>{WHITE, BLACK},
+                              {buffers[WHITE], buffers[BLACK]});
+}
+
+std::span<uint32_t> active_features(const position_t& position, const side_t side,
+                                    feature_buffer_t& buffer) noexcept {
+    std::array<std::span<uint32_t>, 2> buffers{};
+    buffers[side] = buffer;
+    return enumerate_features(position, std::array{side}, buffers)[side];
 }
 
 feature_state_t::feature_state_t(const position_t& position) noexcept

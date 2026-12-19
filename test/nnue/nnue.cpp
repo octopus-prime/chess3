@@ -183,6 +183,7 @@ bool run_nnue_tests() {
     std::array<bool, nnue::SLOTS> buckets{};
     std::array<bool, 3> psq_blocks{};
     std::array<nnue::feature_buffer_t, 2> buffers;
+    nnue::feature_buffer_t single_buffer;
     bool passed = true;
 
     const auto check_position = [&](const nnue_reference::case_t& test) {
@@ -193,6 +194,9 @@ bool run_nnue_tests() {
             auto& entry = fresh[side];
             network->initialize(entry);
             auto features = active[side];
+            passed &= test_support::check(
+                std::ranges::equal(nnue::active_features(position, side, single_buffer), features),
+                "single-perspective enumeration matches shared enumeration");
             entry.feature_count = features.size();
             std::ranges::sort(features);
             std::ranges::copy(features, entry.features.begin());

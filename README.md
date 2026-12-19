@@ -476,7 +476,9 @@ accumulators. Both perspectives share change detection and attack generation.
 Pawn-pair deltas start from changed pawns and visit each affected pair once per
 snapshot; they reuse the orientation computed for threat deltas.
 King-square or heavy-material-block changes use the existing refresh cache for
-the affected perspective. Null moves reuse unchanged feature sums and select
+the affected perspective. If only one perspective needs a refresh, full features
+are enumerated only for that side; when both need a refresh, they still share one
+board traversal. Null moves reuse unchanged feature sums and select
 the opposite perspective. Search resets the stack before each run, and PV
 extraction leaves it untouched.
 
