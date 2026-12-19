@@ -75,6 +75,38 @@ struct threat_table_t {
 
 const threat_table_t threat_table;
 
+struct threat_edge_t {
+    uint32_t base[2] = {THREAT_INPUTS, THREAT_INPUTS};
+    bool deduplicate = false;
+};
+
+threat_edge_t threat_edge(const piece_t attacker, const piece_t target) noexcept {
+    const auto type = attacker.type();
+    const auto target_type = target.type();
+    if (type == NO_TYPE || type == K || target_type == NO_TYPE)
+        return {};
+    const auto mapped = target_map[type - 1][target_type - 1];
+    if (mapped < 0)
+        return {};
+    const uint32_t base = attack_offsets[type] + attack_counts[type] * mapped;
+    const uint32_t target_stride = target_counts[type] / 2 * attack_counts[type];
+    const uint32_t color_offset = 29904 * (attacker.side() == BLACK) +
+        target_stride * (target.side() == BLACK);
+    // Both color offsets are complemented for the black perspective.
+    return {{base + color_offset, base + 29904 + target_stride - color_offset},
+            type == target_type && (attacker.side() != target.side() || type != P)};
+}
+
+uint32_t oriented_threat_index(const threat_edge_t& edge, const type_t type,
+                               const square_t from, const square_t to,
+                               const uint8_t flip, const side_t perspective) noexcept {
+    const auto oriented_from = uint8_t(from) ^ flip;
+    const auto oriented_to = uint8_t(to) ^ flip;
+    if (edge.deduplicate && oriented_from < oriented_to)
+        return THREAT_INPUTS;
+    return edge.base[perspective] + threat_table.index[type][oriented_from][oriented_to];
+}
+
 constexpr squares_t pawn_pair_files[] = {
     {a, b}, {a, b, c}, {b, c, d}, {c, d, e},
     {d, e, f}, {e, f, g}, {f, g, h}, {g, h}
@@ -181,21 +213,11 @@ uint32_t make_index(const square_t king, const square_t square, const piece_t pi
 
 uint32_t threat_index(const square_t king, const square_t from, const square_t to,
                       const piece_t attacker, const piece_t target, const side_t perspective) noexcept {
-    if (attacker.type() == K || target.type() == NO_TYPE)
+    const auto edge = threat_edge(attacker, target);
+    if (edge.base[perspective] == THREAT_INPUTS)
         return THREAT_INPUTS;
-    const int mapped = target_map[attacker.type() - 1][target.type() - 1];
-    const auto flip = orientation(king, perspective);
-    const auto oriented_from = uint8_t(from) ^ flip;
-    const auto oriented_to = uint8_t(to) ^ flip;
-    if (mapped < 0 || (oriented_from < oriented_to && attacker.type() == target.type() &&
-                      (attacker.side() != target.side() || attacker.type() != P)))
-        return THREAT_INPUTS;
-    const uint32_t block = attack_offsets[attacker.type()] +
-        29904 * (attacker.side() != perspective);
-    const uint32_t target_block = target_counts[attacker.type()] / 2 *
-        (target.side() != perspective) + mapped;
-    return block + target_block * attack_counts[attacker.type()] +
-        threat_table.index[attacker.type()][oriented_from][oriented_to];
+    return oriented_threat_index(edge, attacker.type(), from, to, orientation(king, perspective),
+                                 perspective);
 }
 
 uint32_t pair_index(const square_t king, const square_t from, const square_t to,
@@ -461,14 +483,19 @@ std::array<std::array<std::span<uint32_t>, 2>, 2> changed_features(
     // Blocker and target changes can affect stationary attackers, including x-rays.
     using namespace attacks::lookup;
     const auto pawns = before.by_type[P] | after.by_type[P];
+    const uint8_t flips[] = {orientation(after.kings[WHITE], WHITE),
+                             orientation(after.kings[BLACK], BLACK)};
     const auto append_threat = [&](const square_t from, const square_t to,
                                    const piece_t attacker, const piece_t target,
                                    const std::span<feature_buffer_t, 2> buffers,
                                    std::array<size_t, 2>& counts) {
+        const auto edge = threat_edge(attacker, target);
+        if (edge.base[WHITE] == THREAT_INPUTS)
+            return;
         for (const side_t side : {WHITE, BLACK}) {
             if (!incremental[side])
                 continue;
-            const auto index = threat_index(after.kings[side], from, to, attacker, target, side);
+            const auto index = oriented_threat_index(edge, attacker.type(), from, to, flips[side], side);
             if (index < THREAT_INPUTS)
                 buffers[side][counts[side]++] = index;
         }
