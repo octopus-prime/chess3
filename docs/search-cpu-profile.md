@@ -164,3 +164,26 @@ Strict A/B against the same non-instrumented Release baseline:
 Both variants passed the NNUE and engine tests, including exact accumulator
 lane comparisons. Search scores, node counts, PVs, and best moves matched in
 every A/B run.
+
+## Follow-up: changed-pawn traversal (retained)
+
+Pawn-pair deltas now start at changed pawns in each snapshot. Unchanged pawns
+remain eligible partners, but each processed changed pawn is removed from the
+partner mask, so a pair with two changed endpoints is emitted only once.
+The retained variant also reuses the perspective flips from threat emission.
+Full feature enumeration is unchanged.
+
+Strict A/B against the non-instrumented Release build with shared threat-index
+arithmetic:
+
+| Variant | Depth and rounds | Startpos | Kiwipete | Promotion | Overall |
+|---|---|---:|---:|---:|---:|
+| Traversal only | 18, eight rounds | +2.70% | -0.06% | -1.25% | +0.27% |
+| Traversal only | 20, four rounds | +1.75% | +0.81% | -1.98% | +0.66% |
+| Traversal and reused orientation | 18, eight rounds | +4.32% | +0.93% | +1.07% | +1.53% |
+| Traversal and reused orientation | 20, four rounds | +0.71% | +1.65% | -0.74% | +0.94% |
+
+Both variants matched the baseline's search scores, node counts, PVs, and
+best moves. Accumulator lane checks also matched full rebuilds, including a
+pawn-on-pawn capture checked in both directions. The retained variant improved
+aggregate throughput at both depths, but not every individual position.

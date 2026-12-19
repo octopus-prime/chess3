@@ -473,6 +473,8 @@ compared with the nearest evaluated ancestor. Piece-square deltas, threats from
 changed attackers or affected stationary attackers (including remote slider
 x-rays), and pawn pairs with changed endpoints are applied to the ancestor's
 accumulators. Both perspectives share change detection and attack generation.
+Pawn-pair deltas start from changed pawns and visit each affected pair once per
+snapshot; they reuse the orientation computed for threat deltas.
 King-square or heavy-material-block changes use the existing refresh cache for
 the affected perspective. Null moves reuse unchanged feature sums and select
 the opposite perspective. Search resets the stack before each run, and PV

@@ -189,6 +189,12 @@ bool test_incremental_stack() {
     if (!check_delta(pawn_diagonal, changed_diagonal) || !check_delta(changed_diagonal, pawn_diagonal))
         return false;
 
+    const position_t before_pawn_capture{"7k/8/3p4/3p4/4P3/4P3/8/K7 w - -"};
+    const position_t after_pawn_capture{"7k/8/3p4/3P4/8/4P3/8/K7 b - -"};
+    if (!check_delta(before_pawn_capture, after_pawn_capture) ||
+        !check_delta(after_pawn_capture, before_pawn_capture))
+        return false;
+
     for (const auto& test : nnue_reference::cases) {
         position_t position{test.fen};
         evaluator.reset_stack();

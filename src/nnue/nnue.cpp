@@ -220,14 +220,19 @@ uint32_t threat_index(const square_t king, const square_t from, const square_t t
                                  perspective);
 }
 
-uint32_t pair_index(const square_t king, const square_t from, const square_t to,
-                    const side_t color, const side_t paired_color, const side_t perspective) noexcept {
-    const auto flip = orientation(king, perspective);
+static uint32_t oriented_pair_index(const uint8_t flip, const square_t from, const square_t to,
+                                    const side_t color, const side_t paired_color,
+                                    const side_t perspective) noexcept {
     const uint32_t first = 48 * (color != perspective) + (uint8_t(from) ^ flip) - 8;
     const uint32_t second = 48 * (paired_color != perspective) + (uint8_t(to) ^ flip) - 8;
     const auto high = std::max(first, second);
     const auto low = std::min(first, second);
     return THREAT_INPUTS + high * (high - 1) / 2 + low;
+}
+
+uint32_t pair_index(const square_t king, const square_t from, const square_t to,
+                    const side_t color, const side_t paired_color, const side_t perspective) noexcept {
+    return oriented_pair_index(orientation(king, perspective), from, to, color, paired_color, perspective);
 }
 
 std::array<std::span<uint32_t>, 2> active_features(
@@ -550,14 +555,15 @@ std::array<std::array<std::span<uint32_t>, 2>, 2> changed_features(
                                   const std::span<feature_buffer_t, 2> buffers,
                                   std::array<size_t, 2>& counts) {
         auto remaining = state.by_type[P];
-        for (const square_t from : state.by_type[P]) {
+        // Keep unchanged partners, but visit pairs with two changed endpoints only once.
+        for (const square_t from : remaining & changed) {
             remaining.reset(from);
-            const auto targets = remaining & pawn_pair_files[from.file()];
-            for (const square_t to : changed[from] ? targets : targets & changed)
+            const auto color = state.pieces[from].side();
+            for (const square_t to : remaining & pawn_pair_files[from.file()])
                 for (const side_t side : {WHITE, BLACK})
                     if (incremental[side])
-                        buffers[side][counts[side]++] = pair_index(after.kings[side], from, to,
-                            state.pieces[from].side(), state.pieces[to].side(), side);
+                        buffers[side][counts[side]++] = oriented_pair_index(
+                            flips[side], from, to, color, state.pieces[to].side(), side);
         }
     };
     if (!(changed & pawns).empty()) {
