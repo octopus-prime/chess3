@@ -179,6 +179,16 @@ bool test_incremental_stack() {
         }
         return true;
     };
+    const position_t open_file{"n6k/8/8/8/8/8/8/RK6 w - -"};
+    const position_t blocked_file{"n6k/8/8/p7/8/P7/8/RK6 w - -"};
+    if (!check_delta(blocked_file, open_file) || !check_delta(open_file, blocked_file))
+        return false;
+
+    const position_t pawn_diagonal{"7k/8/5n2/8/8/2p5/1P6/BK6 w - -"};
+    const position_t changed_diagonal{"7k/8/5n2/8/8/2N5/1b6/BK6 w - -"};
+    if (!check_delta(pawn_diagonal, changed_diagonal) || !check_delta(changed_diagonal, pawn_diagonal))
+        return false;
+
     for (const auto& test : nnue_reference::cases) {
         position_t position{test.fen};
         evaluator.reset_stack();

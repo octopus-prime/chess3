@@ -467,6 +467,11 @@ extraction leaves it untouched.
 
 This deliberately derives dirty features at evaluation time rather than adding
 Stockfish-style dirty records to Core move execution; perft is unchanged.
+On AVX-512 VBMI builds, a delta with one or two changed squares groups each
+square's rays and knight jumps into a SIMD vector. It finds the nearest
+blockers, filters piece combinations that have no threat feature, and detects
+slider x-rays across vacated squares. Larger deltas and builds without VBMI use
+the bitboard path; both paths use the same NNUE feature indexing.
 The standalone `evaluate()` and full `active_features()` paths remain available
 as correctness references. Callers of `evaluate_incremental()` must reset the
 stack for a new root and balance push/pop with search moves, including null moves.

@@ -273,15 +273,157 @@ bool compatible(const feature_state_t& before, const feature_state_t& after,
         before.blocks[perspective] == after.blocks[perspective];
 }
 
+namespace {
+
+#if defined(__AVX512VBMI__)
+constexpr uint64_t knight_lanes = 0x0101010101010101ULL;
+constexpr uint64_t orthogonal_lanes = 0x00fe00fe00fe00feULL;
+constexpr uint64_t diagonal_lanes = 0xfe00fe00fe00fe00ULL;
+constexpr uint64_t north_pawns = (1ULL << 9) | (1ULL << 57);
+constexpr uint64_t south_pawns = (1ULL << 25) | (1ULL << 41);
+
+struct threat_masks_t {
+    std::array<uint8_t, 16> piece_bits{};
+    std::array<uint8_t, MAX_TYPE> outgoing{};
+    std::array<uint8_t, MAX_TYPE> incoming{};
+};
+
+constexpr auto threat_masks = [] {
+    threat_masks_t masks;
+    for (const side_t side : {WHITE, BLACK})
+        for (const type_t type : {P, N, B, R, Q, K})
+            masks.piece_bits[piece_t{side, type}] = 1u << type;
+    for (const type_t attacker : {P, N, B, R, Q})
+        for (const type_t target : {P, N, B, R, Q})
+            if (target_map[attacker - 1][target - 1] >= 0) {
+                masks.outgoing[attacker] |= 1u << target;
+                masks.incoming[target] |= 1u << attacker;
+            }
+    return masks;
+}();
+
+struct alignas(64) ray_layout_t {
+    std::array<uint8_t, 64> squares{};
+};
+
+constexpr auto ray_layouts = [] {
+    constexpr int rays[][2] = {{0, 1}, {1, 1}, {1, 0}, {1, -1},
+                              {0, -1}, {-1, -1}, {-1, 0}, {-1, 1}};
+    constexpr int jumps[][2] = {{-1, 2}, {1, 2}, {2, 1}, {2, -1},
+                               {1, -2}, {-1, -2}, {-2, -1}, {-2, 1}};
+    std::array<ray_layout_t, 64> result{};
+    for (int focus = 0; focus < 64; ++focus)
+        for (int direction = 0; direction < 8; ++direction)
+            for (int distance = 0; distance < 8; ++distance) {
+                const int file = focus % 8 + (distance ? rays[direction][0] * distance : jumps[direction][0]);
+                const int rank = focus / 8 + (distance ? rays[direction][1] * distance : jumps[direction][1]);
+                result[focus].squares[8 * direction + distance] =
+                    file >= 0 && file < 8 && rank >= 0 && rank < 8
+                        ? static_cast<uint8_t>(8 * rank + file) : uint8_t{0x80};
+            }
+    return result;
+}();
+
+uint64_t nearest_on_rays(const uint64_t occupied) noexcept {
+    // Each byte is one direction. Ignore its knight slot and isolate its lowest set bit.
+    const auto rays = _mm_cvtsi64_si128(std::bit_cast<int64_t>(occupied & ~knight_lanes));
+    const auto negative = _mm_sub_epi8(_mm_setzero_si128(), rays);
+    return static_cast<uint64_t>(_mm_cvtsi128_si64(_mm_and_si128(rays, negative)));
+}
+
+template<typename Emit>
+void rayspace_threats(const feature_state_t& state, const __m512i board,
+                      const square_t focus, const squares_t changed,
+                      const Emit& emit) noexcept {
+    const auto& layout = ray_layouts[focus].squares;
+    const auto indices = _mm512_load_si512(layout.data());
+    const auto zero = _mm512_setzero_si512();
+    const auto pieces = _mm512_maskz_permutexvar_epi8(
+        ~_mm512_movepi8_mask(indices), indices, board);
+    const uint64_t occupied = _mm512_cmpneq_epi8_mask(pieces, zero);
+    const uint64_t nearest = nearest_on_rays(occupied);
+    const auto types = _mm512_shuffle_epi8(
+        _mm512_broadcast_i32x4(std::bit_cast<__m128i>(threat_masks.piece_bits)), pieces);
+    const auto matches = [&](const uint8_t mask) -> uint64_t {
+        return _mm512_test_epi8_mask(types, _mm512_set1_epi8(mask));
+    };
+    const auto square_at = [&](const int lane) { return square_t{square_e(layout[lane])}; };
+    const auto piece = state.pieces[focus];
+    const auto sliders = [&] {
+        return nearest & ((matches((1u << Q) | (1u << R)) & orthogonal_lanes) |
+                          (matches((1u << Q) | (1u << B)) & diagonal_lanes));
+    };
+    if (piece == NO_PIECE) {
+        // An empty changed square opens a line between the nearest pieces on opposite rays.
+            const uint64_t opposite = std::rotl(nearest, 32);
+            // Broadcast the presence of an opposite blocker to all seven ray lanes.
+        const uint64_t opposite_rays = ((opposite | (opposite >> 1) | (opposite >> 2) |
+            (opposite >> 3) | (opposite >> 4) | (opposite >> 5) | (opposite >> 6)) &
+            (knight_lanes << 1)) * 0x7f;
+        const auto earlier = changed.front();
+        for (uint64_t from_mask = sliders() & opposite_rays; from_mask; from_mask &= from_mask - 1) {
+            const int lane = std::countr_zero(from_mask);
+            const auto from = square_at(lane);
+            const int reverse = (lane ^ 32) & ~7;
+            const auto to = square_at(std::countr_zero(nearest & (uint64_t{0xfe} << reverse)));
+            if (changed[from] || changed[to])
+                continue;
+            // Two changed blockers on the same line can expose the same edge.
+            if (earlier != focus && state.pieces[earlier] == NO_PIECE &&
+                attacks::lookup::line(from, to)[earlier])
+                continue;
+            emit(from, to, state.pieces[from], state.pieces[to]);
+        }
+        return;
+    }
+
+    uint64_t outgoing = 0;
+    switch (piece.type()) {
+        case P: outgoing = occupied & (piece.side() == WHITE ? north_pawns : south_pawns); break;
+        case N: outgoing = occupied & knight_lanes; break;
+        case B: outgoing = nearest & diagonal_lanes; break;
+        case R: outgoing = nearest & orthogonal_lanes; break;
+        case Q: outgoing = nearest; break;
+        default: break;
+    }
+    outgoing &= matches(threat_masks.outgoing[piece.type()]);
+    for (; outgoing; outgoing &= outgoing - 1) {
+        const auto to = square_at(std::countr_zero(outgoing));
+        if (!changed[to] || focus < to)
+            emit(focus, to, piece, state.pieces[to]);
+    }
+    if (piece.type() == K)
+        return;
+    uint64_t incoming = sliders() | (matches(1u << N) & knight_lanes) |
+        (_mm512_cmpeq_epi8_mask(pieces, _mm512_set1_epi8(WP)) & south_pawns) |
+        (_mm512_cmpeq_epi8_mask(pieces, _mm512_set1_epi8(BP)) & north_pawns);
+    incoming &= matches(threat_masks.incoming[piece.type()]);
+    for (; incoming; incoming &= incoming - 1) {
+        const auto from = square_at(std::countr_zero(incoming));
+        if (!changed[from] || focus < from)
+            emit(from, focus, state.pieces[from], piece);
+    }
+}
+#endif
+
+} // namespace
+
 std::array<std::array<std::span<uint32_t>, 2>, 2> changed_features(
     const feature_state_t& before, const feature_state_t& after,
     const std::span<feature_buffer_t, 2> removed,
     const std::span<feature_buffer_t, 2> added) noexcept {
     const bool incremental[] = {compatible(before, after, WHITE), compatible(before, after, BLACK)};
+#if defined(__AVX512VBMI__)
+    static_assert(sizeof(piece_t) == 1 && sizeof(before.pieces) == 64);
+    const auto old_board = _mm512_loadu_si512(before.pieces.data());
+    const auto new_board = _mm512_loadu_si512(after.pieces.data());
+    const squares_t changed{squares_e(_mm512_cmpneq_epi8_mask(old_board, new_board))};
+#else
     squares_t changed;
     for (const square_t square : before.occupied | after.occupied)
         if (before.pieces[square] != after.pieces[square])
             changed.set(square);
+#endif
 
     std::array<size_t, 2> removed_count{};
     std::array<size_t, 2> added_count{};
@@ -300,50 +442,62 @@ std::array<std::array<std::span<uint32_t>, 2>, 2> changed_features(
 
     // Blocker and target changes can affect stationary attackers, including x-rays.
     using namespace attacks::lookup;
-    const auto rooks = before.by_type[R] | after.by_type[R] |
-        before.by_type[Q] | after.by_type[Q];
-    const auto bishops = before.by_type[B] | after.by_type[B] |
-        before.by_type[Q] | after.by_type[Q];
-    const auto knights = before.by_type[N] | after.by_type[N];
     const auto pawns = before.by_type[P] | after.by_type[P];
-    auto affected = changed;
-    for (const square_t square : changed) {
-        affected |= rook(square, {}) & rooks;
-        affected |= bishop(square, {}) & bishops;
-        affected |= knight(square) & knights;
-        affected |= (pawn(square, WHITE) | pawn(square, BLACK)) & pawns;
-    }
-    for (const square_t from : affected) {
-        const auto old_piece = before.pieces[from];
-        const auto new_piece = after.pieces[from];
-        const auto old_targets = attacks(old_piece.type(), from, before.occupied,
-                                         old_piece.side()) & before.occupied;
-        const auto new_targets = attacks(new_piece.type(), from, after.occupied,
-                                         new_piece.side()) & after.occupied;
-        const bool same = old_piece == new_piece;
-        const auto old_changed = same ? (old_targets & ~new_targets) | (old_targets & changed) :
-            old_targets;
-        const auto new_changed = same ? (new_targets & ~old_targets) | (new_targets & changed) :
-            new_targets;
-        for (const square_t to : old_changed) {
-            for (const side_t side : {WHITE, BLACK}) {
-                if (!incremental[side])
-                    continue;
-                const auto index = threat_index(after.kings[side], from, to, old_piece,
-                                                 before.pieces[to], side);
-                if (index < THREAT_INPUTS)
-                    removed[side][removed_count[side]++] = index;
-            }
+    const auto append_threat = [&](const square_t from, const square_t to,
+                                   const piece_t attacker, const piece_t target,
+                                   const std::span<feature_buffer_t, 2> buffers,
+                                   std::array<size_t, 2>& counts) {
+        for (const side_t side : {WHITE, BLACK}) {
+            if (!incremental[side])
+                continue;
+            const auto index = threat_index(after.kings[side], from, to, attacker, target, side);
+            if (index < THREAT_INPUTS)
+                buffers[side][counts[side]++] = index;
         }
-        for (const square_t to : new_changed) {
-            for (const side_t side : {WHITE, BLACK}) {
-                if (!incremental[side])
-                    continue;
-                const auto index = threat_index(after.kings[side], from, to, new_piece,
-                                                 after.pieces[to], side);
-                if (index < THREAT_INPUTS)
-                    added[side][added_count[side]++] = index;
-            }
+    };
+#if defined(__AVX512VBMI__)
+    if (!changed.empty() && changed.size() <= 2) {
+        for (const square_t square : changed) {
+            rayspace_threats(before, old_board, square, changed,
+                [&](auto from, auto to, auto attacker, auto target) {
+                    append_threat(from, to, attacker, target, removed, removed_count);
+                });
+            rayspace_threats(after, new_board, square, changed,
+                [&](auto from, auto to, auto attacker, auto target) {
+                    append_threat(from, to, attacker, target, added, added_count);
+                });
+        }
+    } else
+#endif
+    {
+        const auto rooks = before.by_type[R] | after.by_type[R] |
+            before.by_type[Q] | after.by_type[Q];
+        const auto bishops = before.by_type[B] | after.by_type[B] |
+            before.by_type[Q] | after.by_type[Q];
+        const auto knights = before.by_type[N] | after.by_type[N];
+        auto affected = changed;
+        for (const square_t square : changed) {
+            affected |= rook(square, {}) & rooks;
+            affected |= bishop(square, {}) & bishops;
+            affected |= knight(square) & knights;
+            affected |= (pawn(square, WHITE) | pawn(square, BLACK)) & pawns;
+        }
+        for (const square_t from : affected) {
+            const auto old_piece = before.pieces[from];
+            const auto new_piece = after.pieces[from];
+            const auto old_targets = attacks(old_piece.type(), from, before.occupied,
+                                             old_piece.side()) & before.occupied;
+            const auto new_targets = attacks(new_piece.type(), from, after.occupied,
+                                             new_piece.side()) & after.occupied;
+            const bool same = old_piece == new_piece;
+            const auto old_changed = same ? (old_targets & ~new_targets) | (old_targets & changed) :
+                old_targets;
+            const auto new_changed = same ? (new_targets & ~old_targets) | (new_targets & changed) :
+                new_targets;
+            for (const square_t to : old_changed)
+                append_threat(from, to, old_piece, before.pieces[to], removed, removed_count);
+            for (const square_t to : new_changed)
+                append_threat(from, to, new_piece, after.pieces[to], added, added_count);
         }
     }
 
