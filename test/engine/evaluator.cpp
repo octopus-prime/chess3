@@ -252,25 +252,34 @@ bool run_evaluator_tests() {
     if (!test_incremental_stack())
         return false;
 
+    const auto matches_reference = [&](const position_t& position, std::string_view fen,
+                                       std::string_view message) {
+        const auto& cases = nnue_reference::cases;
+        const auto reference = std::ranges::find(cases, fen, &nnue_reference::case_t::fen);
+        return test_support::check(reference != cases.end(), "missing Stockfish reference") &&
+            test_support::check(evaluator.evaluate(position) == reference->score, message);
+    };
+
     position_t position{};
-    bool passed = test_support::check(evaluator.evaluate(position) == score_e{218},
-                                      "evaluator initial position");
+    bool passed = matches_reference(position,
+                                    "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+                                    "evaluator initial position");
 
     position.do_move(move_t{e2, e4});
-    passed &= test_support::check(evaluator.evaluate(position) == score_e{74},
-                                  "evaluator after 1. e4");
+    passed &= matches_reference(position, "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq e3 0 1",
+                                "evaluator after 1. e4");
 
     position.do_move(move_t{e7, e5});
-    passed &= test_support::check(evaluator.evaluate(position) == score_e{186},
-                                  "evaluator after 1... e5");
+    passed &= matches_reference(position, "rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq e6 0 2",
+                                "evaluator after 1... e5");
 
-    position = position_t{"1k6/8/8/8/3r4/2P5/8/K7 w - -"};
-    passed &= test_support::check(evaluator.evaluate(position) == score_e{-2430},
-                                  "evaluator custom position white to move");
+    constexpr std::string_view white_fen = "1k6/8/8/8/3r4/2P5/8/K7 w - - 0 1";
+    position = position_t{white_fen};
+    passed &= matches_reference(position, white_fen, "evaluator custom position white to move");
 
-    position = position_t{"1k6/8/8/8/3r4/2P5/8/K7 b - -"};
-    passed &= test_support::check(evaluator.evaluate(position) == score_e{4069},
-                                  "evaluator custom position black to move");
+    constexpr std::string_view black_fen = "1k6/8/8/8/3r4/2P5/8/K7 b - - 0 1";
+    position = position_t{black_fen};
+    passed &= matches_reference(position, black_fen, "evaluator custom position black to move");
 
     // Test king moves and cache consistency compared to fresh evaluation
     position = position_t{};
