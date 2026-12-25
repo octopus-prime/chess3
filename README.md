@@ -424,17 +424,17 @@ The option is off by default; measure throughput with a non-instrumented build.
 ## NNUE network
 
 The evaluator uses the unmodified Stockfish network
-[`nn-f12a5c2e781c.nnue`](https://data.stockfishchess.org/nn/nn-f12a5c2e781c.nnue),
-the SFNNv20 network from Stockfish revision `84eda064`. Its SHA-256 is
-`f12a5c2e781cc2a11751a2773ecf4be9eb5e83b0c6512e03df6b971bda76c982`.
+[`nn-36f9fbc7c134.nnue`](https://data.stockfishchess.org/nn/nn-36f9fbc7c134.nnue),
+the SFNNv20 network introduced by [Stockfish PR #7515](https://github.com/official-stockfish/Stockfish/pull/7515).
+Its SHA-256 is `36f9fbc7c134e5ab557ab187d80c688d64079380a2994bc875cd9733206df261`.
 The implementation follows Stockfish's GPLv3 NNUE architecture while retaining
 this project's independent incremental search-stack and refresh-cache design.
 
 Before running `chess3` or Engine/NNUE tests, download
-[`nn-f12a5c2e781c.nnue`](https://data.stockfishchess.org/nn/nn-f12a5c2e781c.nnue)
+[`nn-36f9fbc7c134.nnue`](https://data.stockfishchess.org/nn/nn-36f9fbc7c134.nnue)
 and place it in the repository root, keeping its original filename.
 No extraction, renaming, or conversion is needed. The loader opens
-`../nn-f12a5c2e781c.nnue`, so run these executables from `build/`; CTest uses that directory.
+`../nn-36f9fbc7c134.nnue`, so run these executables from `build/`; CTest uses that directory.
 It reads the standard little-endian SFNNv20 `.nnue` format directly and checks
 version, architecture/section hashes, stack-table dimensions and fallback
 consistency, truncation, and trailing data. SFNNv19 and earlier network formats
@@ -503,6 +503,13 @@ python3 scripts/benchmark_search.py /path/to/baseline/chess3 /path/to/candidate/
 The [search CPU profile](docs/search-cpu-profile.md) records the baseline
 hotspots and setup for the next NNUE experiment.
 
+Chess3 adapts [Stockfish PR #7516](https://github.com/official-stockfish/Stockfish/pull/7516)
+by prefetching the first 256 bytes of each weight row as its incremental
+feature index is emitted. The cache refresh path is unchanged. A strict A/B
+using `nn-36f9fbc7c134.nnue` on both sides measured +2.74% aggregate throughput
+at depth 18 (eight rounds) and +4.09% at depth 20 (four rounds), with identical
+scores, node counts, PVs, and best moves.
+
 The script alternates execution order on three positions, requires identical
 scores, node counts, PVs, and best moves, and reports throughput using total
 nodes divided by total search time inferred from reported NPS. Processes run
@@ -529,7 +536,7 @@ It processes pairs of indices into independent VNNI partial sums, then adds
 the sums together. Zero groups require no weight loads.
 
 The checked-in reference fixtures in [reference_positions.hpp](test/nnue/reference_positions.hpp)
-were generated from Stockfish revision `84eda064` and this exact network.
+were generated from Stockfish revision `081a29c1` and this exact network.
 Tests require only the downloaded network, not a Stockfish checkout or executable.
 To regenerate the NNUE fixtures against a matching Stockfish checkout:
 
@@ -545,8 +552,8 @@ It preserves the move-walk fixtures and generates synthetic board configurations
 covering every stored stack, including fallbacks. These routing-only fixtures
 may describe unreachable game states and are not used for move-generation tests.
 
-The depth-nine search regression baselines for the current engine are `e2e4`, `e2a6`,
-`a2a4`, and `b4f4` for the four selective-search positions; node budgets are unchanged.
+The depth-nine search regression baselines for the current engine are `c2c4`, `e2a6`,
+`c3d5`, and `b4f4` for the four selective-search positions; node budgets are unchanged.
 
 ## Build and run
 

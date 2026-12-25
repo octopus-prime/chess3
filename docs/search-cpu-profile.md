@@ -434,3 +434,32 @@ search scores, node counts, PVs and best moves. Clang 22.1.8 folded the loads
 into memory-operand `vpmovsxbw` instructions. Neither variant used vector
 instructions with stack-pointer memory operands, yet both were slower.
 The load-time permutation and `maddubs` kernel were restored.
+
+## Follow-up: bitboard stack selection (not retained)
+
+Inspired by [official-stockfish/Stockfish#7474](https://github.com/official-stockfish/Stockfish/pull/7474),
+the candidate computed the pawn layout by counting empty board halves and
+tested for two officers per side by clearing the lowest set bit instead of
+counting officers. Both Release builds used `nn-010925df405f.nnue`. The strict
+depth-18 search A/B ran eight alternating rounds pinned to logical CPU 4.
+
+| Startpos | Kiwipete | Promotion | Overall |
+|---:|---:|---:|---:|
+| -0.29% | -1.32% | -1.67% | -1.18% |
+
+All NNUE and engine tests passed, and search scores, node counts, PVs and best
+moves matched. The existing stack selection was kept.
+
+## Follow-up: two-move sort fast path (not retained)
+
+The candidate replaced the SIMD sorter for exactly two moves with a scalar
+comparison and swap, preserving ties. The strict depth-18 A/B used the same
+network and eight alternating rounds pinned to logical CPU 4.
+
+| Startpos | Kiwipete | Promotion | Overall |
+|---:|---:|---:|---:|
+| -0.57% | -0.17% | -0.26% | -0.25% |
+
+All NNUE and engine tests passed, including the stable sort regression. Search
+scores, node counts, PVs and best moves matched. The measured result showed no
+throughput gain, so the existing sort was kept.

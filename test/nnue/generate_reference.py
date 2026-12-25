@@ -75,7 +75,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("stockfish", type=pathlib.Path, help="Stockfish source checkout")
     args = parser.parse_args()
-    network = ROOT / "nn-f12a5c2e781c.nnue"
+    network = ROOT / "nn-36f9fbc7c134.nnue"
     with network.open("rb") as stream:
         _, _, description_size = struct.unpack("<III", stream.read(12))
         stream.seek(description_size, 1)

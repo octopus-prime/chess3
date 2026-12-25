@@ -467,10 +467,10 @@ void rayspace_threats(const feature_state_t& state, const __m512i board,
 
 } // namespace
 
-std::array<std::array<std::span<uint32_t>, 2>, 2> changed_features(
+std::array<std::array<std::span<uint32_t>, 2>, 2> nnue_t::changed_features(
     const feature_state_t& before, const feature_state_t& after,
     const std::span<feature_buffer_t, 2> removed,
-    const std::span<feature_buffer_t, 2> added) noexcept {
+    const std::span<feature_buffer_t, 2> added) const noexcept {
     const bool incremental[] = {compatible(before, after, WHITE), compatible(before, after, BLACK)};
 #if defined(__AVX512VBMI__)
     static_assert(sizeof(piece_t) == 1 && sizeof(before.pieces) == 64);
@@ -486,16 +486,26 @@ std::array<std::array<std::span<uint32_t>, 2>, 2> changed_features(
 
     std::array<size_t, 2> removed_count{};
     std::array<size_t, 2> added_count{};
+    const auto prefetch_row = [&](const uint32_t index) {
+        const auto* row = feature_layer.weights[index];
+        for (size_t offset = 0; offset < 256; offset += 64)
+            __builtin_prefetch(row + offset);
+    };
+    const auto append = [&](const auto buffers, auto& counts, const side_t side,
+                            const uint32_t index) {
+        prefetch_row(index);
+        buffers[side][counts[side]++] = index;
+    };
     for (const square_t square : changed) {
         for (const side_t side : {WHITE, BLACK}) {
             if (!incremental[side])
                 continue;
             if (before.pieces[square] != NO_PIECE)
-                removed[side][removed_count[side]++] = make_index(
-                    after.kings[side], square, before.pieces[square], side, before.blocks[side]);
+                append(removed, removed_count, side, make_index(
+                    after.kings[side], square, before.pieces[square], side, before.blocks[side]));
             if (after.pieces[square] != NO_PIECE)
-                added[side][added_count[side]++] = make_index(
-                    after.kings[side], square, after.pieces[square], side, after.blocks[side]);
+                append(added, added_count, side, make_index(
+                    after.kings[side], square, after.pieces[square], side, after.blocks[side]));
         }
     }
 
@@ -516,7 +526,7 @@ std::array<std::array<std::span<uint32_t>, 2>, 2> changed_features(
                 continue;
             const auto index = oriented_threat_index(edge, attacker.type(), from, to, flips[side], side);
             if (index < THREAT_INPUTS)
-                buffers[side][counts[side]++] = index;
+                append(buffers, counts, side, index);
         }
     };
 #if defined(__AVX512VBMI__)
@@ -576,8 +586,8 @@ std::array<std::array<std::span<uint32_t>, 2>, 2> changed_features(
             for (const square_t to : remaining & pawn_pair_files[from.file()])
                 for (const side_t side : {WHITE, BLACK})
                     if (incremental[side])
-                        buffers[side][counts[side]++] = oriented_pair_index(
-                            flips[side], from, to, color, state.pieces[to].side(), side);
+                        append(buffers, counts, side, oriented_pair_index(
+                            flips[side], from, to, color, state.pieces[to].side(), side));
         }
     };
     if (!(changed & pawns).empty()) {

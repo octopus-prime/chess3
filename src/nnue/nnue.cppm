@@ -29,8 +29,8 @@ constexpr size_t SLOTS = 192;
 // At most 32 PSQs, 32 * 31 directed threats, and 16 * 15 / 2 pawn pairs.
 constexpr size_t MAX_ACTIVE = 32 + 32 * 31 + 16 * 15 / 2;
 using feature_buffer_t = std::array<uint32_t, MAX_ACTIVE>;
-constexpr std::string_view NETWORK_NAME = "nn-f12a5c2e781c.nnue";
-constexpr std::string_view NETWORK_PATH = "../nn-f12a5c2e781c.nnue";
+constexpr std::string_view NETWORK_NAME = "nn-36f9fbc7c134.nnue";
+constexpr std::string_view NETWORK_PATH = "../nn-36f9fbc7c134.nnue";
 
 size_t stack_index(const position_t& position) noexcept;
 
@@ -56,10 +56,6 @@ struct feature_state_t final {
 
 bool compatible(const feature_state_t& before, const feature_state_t& after,
                 side_t perspective) noexcept;
-std::array<std::array<std::span<uint32_t>, 2>, 2> changed_features(
-    const feature_state_t& before, const feature_state_t& after,
-    std::span<feature_buffer_t, 2> removed, std::span<feature_buffer_t, 2> added) noexcept;
-
 struct accumulator_t {
     alignas(64) int16_t accumulation[L1]{};
 };
@@ -73,6 +69,9 @@ struct nnue_t final {
     size_t layer_stack(const position_t& position) const noexcept;
     void initialize(accumulator_t& accumulator) const noexcept;
     void initialize(entry_t& entry) const noexcept;
+    std::array<std::array<std::span<uint32_t>, 2>, 2> changed_features(
+        const feature_state_t& before, const feature_state_t& after,
+        std::span<feature_buffer_t, 2> removed, std::span<feature_buffer_t, 2> added) const noexcept;
     void update(accumulator_t& entry, std::span<const uint32_t> removed,
                 std::span<const uint32_t> added) const noexcept;
     int16_t evaluate(const accumulator_t& us, const accumulator_t& them,

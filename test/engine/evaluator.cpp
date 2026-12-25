@@ -164,7 +164,7 @@ bool test_incremental_stack() {
             network->update(updated[side], {}, old_features[side]);
         }
         std::array<nnue::feature_buffer_t, 2> removed, added;
-        const auto changes = nnue::changed_features(old_state, new_state, removed, added);
+        const auto changes = network->changed_features(old_state, new_state, removed, added);
         for (const side_t side : {WHITE, BLACK}) {
             if (!nnue::compatible(old_state, new_state, side))
                 continue;
@@ -253,23 +253,23 @@ bool run_evaluator_tests() {
         return false;
 
     position_t position{};
-    bool passed = test_support::check(evaluator.evaluate(position) == score_e{218},
+    bool passed = test_support::check(evaluator.evaluate(position) == score_e{72},
                                       "evaluator initial position");
 
     position.do_move(move_t{e2, e4});
-    passed &= test_support::check(evaluator.evaluate(position) == score_e{74},
+    passed &= test_support::check(evaluator.evaluate(position) == score_e{-5},
                                   "evaluator after 1. e4");
 
     position.do_move(move_t{e7, e5});
-    passed &= test_support::check(evaluator.evaluate(position) == score_e{186},
+    passed &= test_support::check(evaluator.evaluate(position) == score_e{102},
                                   "evaluator after 1... e5");
 
     position = position_t{"1k6/8/8/8/3r4/2P5/8/K7 w - -"};
-    passed &= test_support::check(evaluator.evaluate(position) == score_e{-2430},
+    passed &= test_support::check(evaluator.evaluate(position) == score_e{-208},
                                   "evaluator custom position white to move");
 
     position = position_t{"1k6/8/8/8/3r4/2P5/8/K7 b - -"};
-    passed &= test_support::check(evaluator.evaluate(position) == score_e{4069},
+    passed &= test_support::check(evaluator.evaluate(position) == score_e{2180},
                                   "evaluator custom position black to move");
 
     // Test king moves and cache consistency compared to fresh evaluation

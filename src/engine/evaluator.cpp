@@ -59,7 +59,7 @@ score_t evaluator_t::evaluate_incremental(const position_t& position) noexcept {
             features = nnue::active_features(position, _features);
         std::array<std::array<std::span<uint32_t>, 2>, 2> changes;
         if (incremental[WHITE] || incremental[BLACK])
-            changes = nnue::changed_features(*previous.state, state, _removed, _added);
+            changes = _nnue->changed_features(*previous.state, state, _removed, _added);
         for (const side_t side : {WHITE, BLACK}) {
             auto& entry = current.entries[side];
             if (incremental[side]) {
