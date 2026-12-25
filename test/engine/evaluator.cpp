@@ -195,6 +195,12 @@ bool test_incremental_stack() {
         !check_delta(after_pawn_capture, before_pawn_capture))
         return false;
 
+    const position_t before_rook_capture{"7k/8/8/8/8/8/1R4r1/K7 w - -"};
+    const position_t after_rook_capture{"7k/8/8/8/8/8/6R1/K7 b - -"};
+    if (!check_delta(before_rook_capture, after_rook_capture) ||
+        !check_delta(after_rook_capture, before_rook_capture))
+        return false;
+
     for (const auto& test : nnue_reference::cases) {
         position_t position{test.fen};
         evaluator.reset_stack();

@@ -463,3 +463,27 @@ network and eight alternating rounds pinned to logical CPU 4.
 All NNUE and engine tests passed, including the stable sort regression. Search
 scores, node counts, PVs and best moves matched. The measured result showed no
 throughput gain, so the existing sort was kept.
+
+## Follow-up: two-square threat contact slots (retained)
+
+Inspired by [Stockfish PR #7505](https://github.com/official-stockfish/Stockfish/pull/7505),
+the two-square Rayspace path packs one knight slot and one nearest ray contact
+per direction for each changed square in each snapshot. It filters the four
+groups together without moving feature generation into move execution or adding
+Stockfish's reciprocal-attack lookup tables. The NNUE indexer, prefetch policy,
+single-square path and bitboard fallback are unchanged.
+
+Strict A/B used `nn-36f9fbc7c134.nnue` on both sides, pinned to logical CPU 4
+on a Ryzen 7 9800X3D. The first packing variant extracted adjacency separately
+for each group and did not consistently improve depth 18. Tagging adjacent
+contacts in the packed square IDs yielded the following aggregate gains:
+
+| Variant | Depth 18, eight rounds | Depth 20, four rounds |
+|---|---:|---:|
+| Initial packing | -0.22% | +1.33% |
+| Tagged slots, first run | +0.93% | +1.16% |
+| Tagged slots, final run | +1.87% | +1.16% |
+
+Search scores, node counts, PVs and best moves matched throughout. All 11 tests
+passed on the final variant, including exact accumulator comparisons for a
+reciprocal rook capture and its reverse delta.

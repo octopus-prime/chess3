@@ -463,6 +463,140 @@ void rayspace_threats(const feature_state_t& state, const __m512i board,
             emit(from, focus, state.pieces[from], piece);
     }
 }
+
+constexpr uint8_t white_pawn_contact = 1u << 0;
+constexpr uint8_t black_pawn_contact = 1u << 7;
+
+struct alignas(16) contact_mask_t {
+    std::array<uint8_t, 16> outgoing{};
+    std::array<uint8_t, 16> incoming{};
+};
+
+constexpr auto contact_masks = [] {
+    std::array<contact_mask_t, MAX_PIECE> masks{};
+    for (unsigned ray = 0; ray < 8; ++ray) {
+        const auto slider = ray % 2 ? B : R;
+        const auto sliders = uint8_t((1u << slider) | (1u << Q));
+        const bool north = ray == 1 || ray == 7;
+        const bool south = ray == 3 || ray == 5;
+        masks[NO_PIECE].incoming[2 * ray + 1] = sliders;
+        for (const side_t side : {WHITE, BLACK})
+            for (const type_t type : {P, N, B, R, Q}) {
+                auto& mask = masks[piece_t{side, type}];
+                const auto outgoing = threat_masks.outgoing[type];
+                const auto incoming = threat_masks.incoming[type];
+                if (type == N)
+                    mask.outgoing[2 * ray] = outgoing;
+                if (type == slider || type == Q || (type == P && (side == WHITE ? north : south)))
+                    mask.outgoing[2 * ray + 1] = outgoing;
+                mask.incoming[2 * ray] = incoming & (1u << N);
+                mask.incoming[2 * ray + 1] = (incoming & sliders) |
+                    ((incoming & (1u << P)) ?
+                        (north ? black_pawn_contact : south ? white_pawn_contact : 0) : 0);
+    }
+        }
+    return masks;
+}();
+
+template<typename Emit>
+void rayspace_pair_threats(const feature_state_t& before, const feature_state_t& after,
+                           const __m512i old_board, const __m512i new_board,
+                           const squares_t changed, const Emit& emit) noexcept {
+    const square_t first = changed.front(), second = changed.back();
+    const auto first_layout = _mm512_load_si512(ray_layouts[first].squares.data());
+    const auto second_layout = _mm512_load_si512(ray_layouts[second].squares.data());
+    // Tag the first ray lane in each direction before packing the contact square IDs.
+    const auto adjacent_flag = _mm512_set1_epi64(0x8000);
+    struct slots_t {
+        __m128i pieces, squares;
+    };
+    const auto contacts = [](__m512i layout, __m512i tagged, __m512i board) -> slots_t {
+        const auto pieces = _mm512_maskz_permutexvar_epi8(~_mm512_movepi8_mask(layout), layout, board);
+        const auto occupied = _mm512_test_epi8_mask(pieces, pieces);
+        // One jump and one ray contact per direction, using the last lane for an empty ray.
+        const auto slots = knight_lanes | nearest_on_rays(occupied | (knight_lanes << 7));
+        return {_mm512_castsi512_si128(_mm512_maskz_compress_epi8(slots, pieces)),
+                _mm512_castsi512_si128(_mm512_maskz_compress_epi8(slots, tagged))};
+    };
+    const auto first_tagged = _mm512_or_si512(first_layout, adjacent_flag);
+    const auto second_tagged = _mm512_or_si512(second_layout, adjacent_flag);
+    const auto old_first = contacts(first_layout, first_tagged, old_board);
+    const auto old_second = contacts(second_layout, second_tagged, old_board);
+    const auto new_first = contacts(first_layout, first_tagged, new_board);
+    const auto new_second = contacts(second_layout, second_tagged, new_board);
+    const auto pack = [](__m128i lo, __m128i mid_lo, __m128i mid_hi, __m128i hi) {
+        auto result = _mm512_castsi128_si512(lo);
+        result = _mm512_inserti32x4(result, mid_lo, 1);
+        result = _mm512_inserti32x4(result, mid_hi, 2);
+        return _mm512_inserti32x4(result, hi, 3);
+    };
+    constexpr auto types = [] {
+        auto bits = threat_masks.piece_bits;
+        bits[WP] |= white_pawn_contact;
+        bits[BP] |= black_pawn_contact;
+        return bits;
+    }();
+    const auto pieces = pack(old_first.pieces, old_second.pieces, new_first.pieces, new_second.pieces);
+    auto bits = _mm512_shuffle_epi8(_mm512_broadcast_i32x4(std::bit_cast<__m128i>(types)), pieces);
+    const auto tagged_squares = pack(old_first.squares, old_second.squares,
+                                    new_first.squares, new_second.squares);
+    const uint64_t adjacent = _mm512_movepi8_mask(tagged_squares);
+    constexpr auto non_directional = uint8_t(~(white_pawn_contact | black_pawn_contact));
+    bits = _mm512_mask_blend_epi8(adjacent,
+        _mm512_and_si512(bits, _mm512_set1_epi8(non_directional)), bits);
+    const auto& ma = contact_masks[before.pieces[first]];
+    const auto& mb = contact_masks[before.pieces[second]];
+    const auto& mc = contact_masks[after.pieces[first]];
+    const auto& md = contact_masks[after.pieces[second]];
+    const auto outgoing = _mm512_test_epi8_mask(bits, pack(
+        std::bit_cast<__m128i>(ma.outgoing), std::bit_cast<__m128i>(mb.outgoing),
+        std::bit_cast<__m128i>(mc.outgoing), std::bit_cast<__m128i>(md.outgoing)));
+    const auto incoming = _mm512_test_epi8_mask(bits, pack(
+        std::bit_cast<__m128i>(ma.incoming), std::bit_cast<__m128i>(mb.incoming),
+        std::bit_cast<__m128i>(mc.incoming), std::bit_cast<__m128i>(md.incoming)));
+    alignas(64) std::array<uint8_t, 64> squares;
+    _mm512_store_si512(squares.data(), _mm512_and_si512(tagged_squares, _mm512_set1_epi8(63)));
+    const uint64_t occupied = _mm512_test_epi8_mask(pieces, pieces);
+    const auto emit_slots = [&](const feature_state_t& state, const square_t focus,
+                                const unsigned offset, const bool is_after) {
+        const auto piece = state.pieces[focus];
+        const auto square_at = [&](const unsigned slot) { return square_t{square_e(squares[offset + slot])}; };
+        const auto visit = [](uint16_t mask, const auto& visit_slot) {
+            for (; mask; mask &= mask - 1)
+                visit_slot(std::countr_zero(mask));
+        };
+        if (piece != NO_PIECE) {
+            const auto reachable = piece.type() == P ? outgoing & adjacent : outgoing;
+            visit(uint16_t(reachable >> offset), [&](const unsigned slot) {
+                const auto to = square_at(slot);
+                if (focus != second || to != first)
+                    emit(focus, to, piece, state.pieces[to], is_after);
+            });
+            visit(uint16_t(incoming >> offset), [&](const unsigned slot) {
+                const auto from = square_at(slot);
+                if (focus != second || from != first)
+                    emit(from, focus, state.pieces[from], piece, is_after);
+            });
+        } else {
+            const auto opposite = uint16_t(occupied >> offset);
+            visit(uint16_t(incoming >> offset) & std::rotl(opposite, 8),
+                [&](const unsigned slot) {
+                    const auto from = square_at(slot), to = square_at(slot ^ 8);
+                    if (changed[from] || changed[to])
+                        return;
+                    // Both vacated squares can expose the same line.
+                    if (focus == second && state.pieces[first] == NO_PIECE &&
+                        attacks::lookup::line(from, to)[first])
+                        return;
+                    emit(from, to, state.pieces[from], state.pieces[to], is_after);
+                });
+        }
+    };
+    emit_slots(before, first, 0, false);
+    emit_slots(after, first, 32, true);
+    emit_slots(before, second, 16, false);
+    emit_slots(after, second, 48, true);
+}
 #endif
 
 } // namespace
@@ -530,7 +664,15 @@ std::array<std::array<std::span<uint32_t>, 2>, 2> nnue_t::changed_features(
         }
     };
 #if defined(__AVX512VBMI__)
-    if (!changed.empty() && changed.size() <= 2) {
+    if (changed.size() == 2) {
+        rayspace_pair_threats(before, after, old_board, new_board, changed,
+            [&](auto from, auto to, auto attacker, auto target, bool is_after) {
+                if (is_after)
+                    append_threat(from, to, attacker, target, added, added_count);
+                else
+                    append_threat(from, to, attacker, target, removed, removed_count);
+            });
+    } else if (changed.size() == 1) {
         for (const square_t square : changed) {
             rayspace_threats(before, old_board, square, changed,
                 [&](auto from, auto to, auto attacker, auto target) {
