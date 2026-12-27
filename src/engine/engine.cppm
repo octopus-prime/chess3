@@ -40,7 +40,7 @@ struct engine_t final {
     side_t side() const noexcept;
 
 private:
-    score_t asearch(const score_t eval, const ply_t depth) noexcept;
+    score_t asearch(const score_t eval, const score_t previous_eval, const ply_t depth) noexcept;
     template <bool PV>
     score_t search(ply_t depth, ply_t height, score_t alpha, score_t beta) noexcept;
     score_t qsearch(ply_t height, score_t alpha, score_t beta) noexcept;
