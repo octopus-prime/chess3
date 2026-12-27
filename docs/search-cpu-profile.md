@@ -741,3 +741,16 @@ and all 11 tests passed for both candidates.
 | Skip unneeded king attack map | -1.27% / -0.07% | -0.22% / -1.54% |
 
 Neither shortcut produced a repeatable gain, so both were reverted.
+
+## Follow-up: removing hard quiet-history pruning
+
+Compared with `3e94c46`, the candidate removes only the condition that
+skipped quiet moves below `-2048 * depth` in combined history at depths
+1–3. Quiet ordering, history updates, LMR, the quiet move-count limit,
+futility margins, and SEE pruning are unchanged.
+
+At `2+0.02` with `LowDraw1000.pgn` (80 color-reversed opening pairs,
+seed `20261229`, concurrency six), the candidate scored 29 wins, 26 losses,
+and 105 draws: 50.94%, or +6.52 ± 22.92 Elo. The counts were checked against
+the PGN. The interval includes zero; this is not a confirmed Elo gain.
+All 11 tests passed.

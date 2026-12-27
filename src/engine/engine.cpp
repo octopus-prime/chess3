@@ -291,8 +291,7 @@ score_t engine_t::search(ply_t depth, ply_t height, score_t alpha, score_t beta)
             !alpha.decisive() && !advanced_pawn && move != killers[0] && move != killers[1];
         if (prune && !is_tactical && depth <= 5 &&
             (quiet_count > 3 + depth * depth ||
-             (depth <= 3 && (static_eval + 100 + 250 * depth <= alpha ||
-                            sm.score < -2048 * depth))) &&
+             (depth <= 3 && static_eval + 100 + 250 * depth <= alpha)) &&
             !_position.check(move))
             continue;
         if (prune && is_tactical && depth <= 4 && move.promotion() == NO_TYPE &&

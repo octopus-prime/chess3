@@ -234,7 +234,7 @@ bool test_move_ordering(const bool with_continuation = false) {
             passed &= test_support::check(
                 sm.score == history.score(position.at(move.from()), move.to(),
                                            with_continuation ? &continuation : nullptr),
-                "quiet pruning receives the combined history, not SEE");
+                "quiet ordering uses combined history, not SEE");
 
         passed &= test_support::check(contains(move), "ordered move is legal");
         passed &= test_support::check(
