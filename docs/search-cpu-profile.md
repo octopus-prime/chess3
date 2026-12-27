@@ -487,3 +487,28 @@ contacts in the packed square IDs yielded the following aggregate gains:
 Search scores, node counts, PVs and best moves matched throughout. All 11 tests
 passed on the final variant, including exact accumulator comparisons for a
 reciprocal rook capture and its reverse delta.
+
+## Follow-up: biased-weight common pair kernel (not retained)
+
+Inspired by [Stockfish PR #7525](https://github.com/official-stockfish/Stockfish/pull/7525),
+the candidate biased the in-memory weights by 128 at load time and staged
+row addresses inside the update kernel. One `maddubs` loop handled all sign
+pairs, with a biased zero row for odd counts and one offset correction per
+accumulator lane. Feature IDs, prefetching and cache refresh were unchanged.
+
+On logical CPU 4 of the Ryzen 7 9800X3D, both 262,144-update replays matched
+checkpoint digests. Median paired kernel throughput changed by +0.13% on
+Startpos and +2.92% on Kiwipete (eight alternating process pairs per trace).
+All 11 tests passed, including an odd row list filled to its padding limit.
+
+Strict search A/B against `f0274e8`, pinned to the same CPU with
+`nn-36f9fbc7c134.nnue` on both sides:
+
+| Run | Depth 18, eight rounds | Depth 20, four rounds |
+|---|---:|---:|
+| Initial | +2.80% | +2.55% |
+| Repeat 1 | -0.82% | -0.13% |
+| Repeat 2 | -1.01% | -0.83% |
+
+Search scores, node counts, PVs and best moves matched throughout. The
+positive first result did not repeat, so the existing kernel was restored.
