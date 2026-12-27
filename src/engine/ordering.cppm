@@ -36,11 +36,17 @@ struct sorter_t {
 
     std::array<scored_move_t, 256> scored_moves;
     size_t count{};
+#ifdef CHESS_MOVEGEN_STATS
+    int current_phase{};
+#endif
 
     // The lazy view borrows this sorter's scored buffer.
     auto operator()() & noexcept {
         count = 0;
         auto create = [this](int phase) noexcept -> std::span<scored_move_t> {
+#ifdef CHESS_MOVEGEN_STATS
+            current_phase = phase;
+#endif
             const auto remaining_moves = moves.subspan(count);
             const auto remaining_scored_moves = std::span{scored_moves}.first(moves.size()).subspan(count);
             switch (phase) {
@@ -84,7 +90,10 @@ struct sorter_t {
                     const auto result = remaining_scored_moves.first(tail.begin() - remaining_scored_moves.begin());
                     count += result.size();
                     for (scored_move_t& sm : result) {
-                        sm.score = score_e(history.score(position.at(sm.move.from()), sm.move.to(), continuation));
+                        sm.score = score_e(std::clamp(
+                            history.score(position.at(sm.move.from()), sm.move.to(), continuation),
+                            int{std::numeric_limits<int16_t>::min()},
+                            int{std::numeric_limits<int16_t>::max()}));
                     }
                     sort_scored_moves(result);
                     return result;

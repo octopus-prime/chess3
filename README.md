@@ -226,16 +226,13 @@ and uses `sort_scored_moves` for tactical and quiet phases, computing combined
 history scores when the quiet phase is reached. Only slots corresponding to
 supplied moves participate. The lazy view borrows the sorter, so the sorter
 must remain alive throughout iteration; calling it on a temporary is disallowed.
-`ordered_moves` retains the projection-based reference implementation.
 `scored_move_t` packs a 16-bit move and signed 16-bit score into four bytes.
-Its sorter uses separate AVX-512 registers for 32 signed scores and 32 moves,
-requiring AVX-512BW, and preserves
-ties without using move bits as a secondary key. Combined history is saturated
-to the signed 16-bit range (the possible +32768 becomes +32767).
-The original eight-byte `scored_move32_t` and its `sort_scored_moves` overload
-remain available for full signed 32-bit scores. Scalar insertion handles moves
-after the first 32 in the compact variant, or 16 in the 32-bit-score variant.
-Neither variant allocates.
+The shared sorter uses SIMD insertion for up to eight moves and an AVX-512
+bitonic sorting network for up to 64 entries. On longer spans it sorts the
+first 64 entries with the network and inserts the remaining moves with scalar
+insertion. All paths preserve input order for equal scores, without allocating
+or using a score threshold. Combined history is saturated to the signed
+16-bit range (the possible +32768 becomes +32767).
 
 Quiet moves in the fourth phase use [engine.history](src/engine/history.cppm), a zero-initialized
 `int16_t` piece-to table indexed by colored piece and destination square. Remaining
@@ -243,8 +240,11 @@ tactical moves retain their SEE ordering. History does not affect the
 nonnegative tactical-score partition or TT/killer priority.
 A quiet beta cutoff rewards its move and penalizes previously searched quiet
 moves at that node, after restoring the parent position. A fixed-size list excludes
-pruned moves from these penalties. The depth bonus is
-`min(16 * depth * depth, 2048)`, calculated with a bounded depth to avoid overflow.
+pruned moves from these penalties. If the returned move score is at least the
+static evaluation and the side to move is not in check, the reward and penalties
+use an effective depth one ply higher. The bonus is
+`min(16 * effective_depth * effective_depth, 2048)`, with the effective depth
+bounded before squaring.
 Updates use history gravity (`value += bonus - value * abs(bonus) / 16384`) with
 the bonus clamped to `[-16384, 16384]` and arithmetic in `int`. Captures and
 promotions do not update history. Each `engine_t` owns its table and retains it
@@ -258,6 +258,11 @@ piece uses its promoted type, and castling uses the king's destination. Position
 without a previous move, including immediately after a null move, use ordinary
 history alone. Quiet ordering and LMR use the same sum of ordinary and continuation
 history. Tactical phases are unchanged.
+Tactical pruning reuses the sorter's cached SEE. Shallow quiet-history pruning
+uses the combined history cached when the quiet phase starts. LMR instead reads
+live history only for eligible moves: earlier child searches can change those
+tables after the sorting scores were cached. TT and killer scores are not treated
+as quiet-history scores.
 The fixed-size table uses about 1.5 MiB, allocated once when constructing the engine;
 searching and clearing it perform no allocations. `clear()` resets both histories,
 including the existing UCI clearing after each search.
@@ -269,7 +274,9 @@ greater selective depth. Nominal depth is not a guarantee that every line is
 searched that deeply; quiet sacrifices and zugzwang remain potential weaknesses.
 
 - Reverse futility pruning applies at Non-PV nodes through depth seven, outside
-  check and decisive beta windows, with an `80 * depth` centipawn margin.
+  check and decisive beta windows, with a `125 * depth` margin. When the score
+  clears the margin, the generator stops at the first legal move instead of
+  building a complete list; if there is none, the node is a stalemate.
 - Null-move pruning requires a Non-PV node at depth three or greater, outside
   check, a non-decisive beta, a preceding real move, non-pawn/non-king material,
   more than eight legal moves, and static evaluation at least beta. Its reduction
@@ -277,7 +284,10 @@ searched that deeply; quiet sacrifices and zugzwang remain potential weaknesses.
   This is guarded, not verified, null-move pruning.
 - At shallow Non-PV nodes, late quiet moves are skipped after `3 + depth * depth`
   quiet candidates (through depth five), or when static evaluation plus
-  `100 + 120 * depth` cannot reach alpha (through depth three). Losing tactical
+  `100 + 150 * depth` cannot reach alpha (through depth three). Quiet moves are
+  also skipped through depth three when their cached combined history is below
+  `-2048 * depth`. This history threshold is experimental and enabled by default;
+  node/time savings alone do not establish a playing-strength gain. Losing tactical
   moves with SEE below `-100 * depth` may be skipped through depth four.
   These rules retain at least one searched move and protect evasions, checking
   moves, promotions, killers, advanced pawn pushes, and decisive alpha windows.
@@ -354,8 +364,9 @@ build independent test targets in parallel.
   (`1`, `48`, `2039`, `97862`, `4085603`, `193690690`), focused en-passant positions for both colors
   at depths zero through two (`1`, `7`, `38`), and repeated-call restoration.
 - `chess.nnue`: exact Stockfish feature-index and raw-evaluation references across
-  all 32 network stacks, incremental/full accumulator equivalence, and network
-  loader error checks.
+  all 92 stored SFNNv20 network stacks, pawn-layout/officer-count routing and
+  fallback selection, incremental/full accumulator equivalence, and network
+  loader error checks (including invalid stack counts, ranges, and fallback chains).
 - `chess.engine`: quiescence quiet promotions, checkmate, quiet check evasions, and TT mate-score
   conversion across search heights for exact, lower-bound, and upper-bound entries,
   history gravity bounds and piece/square isolation, and history ordering without
@@ -368,7 +379,10 @@ build independent test targets in parallel.
   promotions/underpromotions, move undo, and null-move round trips. Deterministic
   random walks from every reference fixture compare cached evaluation against a
   full accumulator rebuild after moves, null moves, and undo, then verify the
-  original Stockfish score is restored. Allocation checks cover cold cache entries.
+  original Stockfish score is restored. Search-stack tests also cover skipped
+  evaluations, sibling branches, and exact equality of all 1024 accumulator lanes
+  after feature deltas. Allocation checks cover cold cache entries and the maximum
+  search-stack depth.
 - `chess.mates`: mate-in-3/5/6 regressions with exact mate scores. The selective
   search uses depths 5/9/15 respectively; the mate-in-6 distance remains 11 plies,
   independent of its larger search-depth budget. The mate-in-8 case remains disabled.
@@ -396,31 +410,43 @@ returns on EOF or `quit`; it does not terminate the hosting process.
 CTest labels `types`, `core`, `nnue`, and `engine` group tests by library.
 Set `BUILD_TESTING=OFF` to omit all four test executables.
 
+For move-generation diagnostics, configure a separate Release build with
+`-DCHESS_MOVEGEN_STATS=ON`. Each UCI search reports `info string movegen` before
+`bestmove`. `full_lists` counts lists generated in the ordinary main-search
+path, including `in_check` lists. `reverse_futility` counts cutoffs that only
+needed a legal-move existence check, before full generation. `null_cutoffs`
+counts returns after full generation but before ordering (`null_attempts`
+counts tried null moves). `tt_move_cutoffs`, `tactical_cutoffs`, and `killer_cutoffs`
+count non-check cutoffs in the first three ordering phases, before the normal
+quiet phase. Root setup, PV extraction, and quiescence are not counted.
+The option is off by default; measure throughput with a non-instrumented build.
+
 ## NNUE network
 
 The evaluator uses the unmodified Stockfish network
-[`nn-c9e480e92425.nnue`](https://github.com/official-stockfish/networks/blob/master/nn-c9e480e92425.nnue),
-matching Stockfish revision `effdc3fd`. Its SHA-256 is
-`c9e480e92425f887df6ab9b05c6180fbd762b07879df9d9845f1aa75440caa73`.
+[`nn-36f9fbc7c134.nnue`](https://data.stockfishchess.org/nn/nn-36f9fbc7c134.nnue),
+the SFNNv20 network introduced by [Stockfish PR #7515](https://github.com/official-stockfish/Stockfish/pull/7515).
+Its SHA-256 is `36f9fbc7c134e5ab557ab187d80c688d64079380a2994bc875cd9733206df261`.
 The implementation follows Stockfish's GPLv3 NNUE architecture while retaining
-this project's independent, refresh-based design.
+this project's independent incremental search-stack and refresh-cache design.
 
 Before running `chess3` or Engine/NNUE tests, download
-[`nn-c9e480e92425.nnue`](https://raw.githubusercontent.com/official-stockfish/networks/master/nn-c9e480e92425.nnue)
+[`nn-36f9fbc7c134.nnue`](https://data.stockfishchess.org/nn/nn-36f9fbc7c134.nnue)
 and place it in the repository root, keeping its original filename.
 No extraction, renaming, or conversion is needed. The loader opens
-`../nn-c9e480e92425.nnue`, so run these executables from `build/`; CTest uses that directory.
-It reads the standard little-endian `.nnue` format directly and checks version,
-architecture/section hashes, truncation, and trailing data. The previous custom
-network format is no longer supported; no network conversion is needed.
+`../nn-36f9fbc7c134.nnue`, so run these executables from `build/`; CTest uses that directory.
+It reads the standard little-endian SFNNv20 `.nnue` format directly and checks
+version, architecture/section hashes, stack-table dimensions and fallback
+consistency, truncation, and trailing data. SFNNv19 and earlier network formats
+are rejected explicitly; no network conversion is needed.
 
 There are three sparse input groups contributing to one 1024-element accumulator
 per perspective:
 
-- `FullThreats`: 59,808 attack/defence features, recomputed with current occupancy.
+- `FullThreats`: 59,808 attack/defence features, dependent on current occupancy.
 - `PP_3Wide`: 4,560 pawn-pair features for pawns on the same or adjacent files.
-- `K32Q2`: 45,056 piece-square features conditioned on king bucket and opposing
-  queen presence.
+- `K32H3`: 67,584 piece-square features, split into three heavy-material blocks
+  and conditioned on king bucket and opposing queen presence.
 
 The evaluator keeps its per-color, per-king-square accumulator cache. Features
 for both perspectives are enumerated together, sharing attack and pawn-pair
@@ -432,25 +458,107 @@ enumeration uses adjacent-file bitboard masks rather than testing every pair.
 Feature and delta buffers have a conservative legal-position bound of 1,144
 indices (32 PSQs, at most 32 * 31 directed threats, and 120 pawn pairs).
 Evaluation performs no heap allocations, including the first visit to any king
-cache entry; only evaluator construction allocates the network and cache.
-Accumulator updates stream weight rows in SIMD register tiles, combining paired
-additions and removals into weight differences before updating the accumulator.
-Unpaired rows are applied separately. This includes
-remote slider threats, pawn pairs, and queen-plane changes. There are no
-dirty-piece/dirty-threat records, accumulator stacks, or changes to move execution.
+cache entry; only evaluator construction allocates the network, cache, and search stack.
+Accumulator updates stream weight rows in SIMD register tiles. A load-time
+permutation lets byte interleaving and `maddubs` widen and sum two int8 rows
+with the same sign at once, preserving the accumulator's original lane order.
+If both removal and addition counts are odd, the remaining rows are combined
+into one difference; otherwise the single remaining row is widened separately.
+The network file format and wrapping int16 accumulator arithmetic are unchanged.
+
+Search uses a lazy, fixed-capacity accumulator stack. `push()` invalidates the
+child frame and `pop()` restores the parent; TT hits and other nodes that skip
+evaluation do not build features. On evaluation, a compact board snapshot is
+compared with the nearest evaluated ancestor. The snapshot copies the position's
+piece array and piece-type bitboards directly. Piece-square deltas, threats from
+changed attackers or affected stationary attackers (including remote slider
+x-rays), and pawn pairs with changed endpoints are applied to the ancestor's
+accumulators. Both perspectives share change detection and attack generation.
+Pawn-pair deltas start from changed pawns and visit each affected pair once per
+snapshot; they reuse the orientation computed for threat deltas.
+King-square or heavy-material-block changes use the existing refresh cache for
+the affected perspective. If only one perspective needs a refresh, full features
+are enumerated only for that side. That path masks out piece types that cannot
+produce a threat feature after computing attacks with full occupancy. When both
+need a refresh, they still share one board traversal. Null moves reuse unchanged
+feature sums and select
+the opposite perspective. Search resets the stack before each run, and PV
+extraction leaves it untouched.
+
+Feature changes are derived at evaluation time, not during Core move execution.
+On AVX-512 VBMI builds, a delta with one or two changed squares groups each
+square's rays and knight jumps into a SIMD vector. It finds the nearest
+blockers, filters piece combinations that have no threat feature, and detects
+slider x-rays across vacated squares. For two changed squares, the nearest ray
+contacts and knight targets for both squares and both snapshots are packed and
+filtered together. Larger deltas and builds without VBMI use the bitboard path.
+Both paths compute the shared threat-index metadata once per edge, then orient
+and deduplicate the index separately for each perspective.
+The standalone `evaluate()` and full `active_features()` paths remain available
+as correctness references. Callers of `evaluate_incremental()` must reset the
+stack for a new root and balance push/pop with search moves, including null moves.
+
+Compare two engine builds with identical fixed-depth searches:
+
+```sh
+python3 scripts/benchmark_search.py /path/to/baseline/chess3 /path/to/candidate/chess3 \
+    --depth 18 --rounds 8
+```
+
+The [search CPU profile](docs/search-cpu-profile.md) records the baseline
+hotspots and setup for the next NNUE experiment.
+
+Chess3 adapts [Stockfish PR #7516](https://github.com/official-stockfish/Stockfish/pull/7516)
+by prefetching the first 256 bytes of each weight row as its incremental
+feature index is emitted. The cache refresh path is unchanged. A strict A/B
+using `nn-36f9fbc7c134.nnue` on both sides measured +2.74% aggregate throughput
+at depth 18 (eight rounds) and +4.09% at depth 20 (four rounds), with identical
+scores, node counts, PVs, and best moves.
+
+The script alternates execution order on three positions, requires identical
+scores, node counts, PVs, and best moves, and reports throughput using total
+nodes divided by total search time inferred from reported NPS. Processes run
+from `src/` so they use the same network in the repository root.
+For intentional pruning/reduction experiments, add `--allow-search-changes`.
+This reports differences in scores, nodes, PVs and best moves instead of rejecting
+them, and reports total node counts and time as well as NPS. Use strict mode for
+behavior-preserving optimizations; playing-strength testing remains separate.
 
 After pairwise clipped activation, the dense network is
 `1024 -> 32 -> 32 -> 1`, with squared and linear activations, concatenated skip
-connections, and 32 stacks selected by piece count and both sides' queen presence.
+connections. SFNNv20 has 192 raw stack configurations selected by piece-count
+band, both sides' queen presence, pawn layout (both file halves, one half, or
+no pawns), and whether either side has at least two officers (non-pawn, non-king
+pieces). The network's fallback table maps these to its stored dense stacks;
+the default network contains 92. Input features and incremental accumulator
+updates are unchanged from SFNNv19; only dense-stack selection and file metadata
+changed.
 Evaluation matches Stockfish's raw `Network::evaluate()` integer result, including
 its output scaling; Stockfish's additional evaluation/search adjustments are not
 applied. AVX-512 VNNI is used for dense inference. The first affine layer detects
-nonzero four-byte input groups with SIMD masks and visits only those groups;
-zero groups contribute nothing and require no weight loads.
+nonzero four-byte input groups with SIMD masks and compacts their indices.
+It processes pairs of indices into independent VNNI partial sums, then adds
+the sums together. Zero groups require no weight loads.
 
 The checked-in reference fixtures in [reference_positions.hpp](test/nnue/reference_positions.hpp)
-were generated from the adjacent Stockfish implementation and this exact network.
+were generated from Stockfish revision `081a29c1` and this exact network.
 Tests require only the downloaded network, not a Stockfish checkout or executable.
+To regenerate the NNUE fixtures against a matching Stockfish checkout:
+
+```sh
+python3 test/nnue/generate_reference.py ../Stockfish
+```
+
+The generator builds [stockfish_reference.cpp](test/nnue/stockfish_reference.cpp)
+against that checkout in a temporary directory, without modifying Stockfish.
+It targets the host CPU with `-march=native`. On Windows, run from a Visual
+Studio developer shell with Clang and Python on `PATH`.
+It preserves the move-walk fixtures and generates synthetic board configurations
+covering every stored stack, including fallbacks. These routing-only fixtures
+may describe unreachable game states and are not used for move-generation tests.
+
+The depth-nine search regression baselines for the current engine are `c2c4`, `e2a6`,
+`c3d5`, and `b4f4` for the four selective-search positions; node budgets are unchanged.
 
 ## Build and run
 
@@ -562,13 +670,16 @@ python3 scripts/match.py --baseline matches/baseline --candidate build/chess3 \
 Each round plays the same opening with colors reversed; the seed defaults to
 20261018. Both engines receive identical time controls and run with `build/` as
 their working directory so the network is found. `--engine-dir` overrides that
-directory. The runner snapshots both binaries and the opening suite, records
-their SHA-256 hashes, network hash, source revision/worktree status, fastchess
-version and exact command, and saves PGNs, console logs, and fastchess resume
-state in the output directory. Incomplete matches, abnormal PGN terminations
+directory. Both engines default to the current network. For a network comparison,
+keep both files in the parent directory and pass `--baseline-network` and
+`--candidate-network` with the filenames compiled into the respective binaries.
+The runner snapshots both binaries and the opening suite, records their SHA-256
+hashes, both network filenames and hashes, source revision/worktree status,
+fastchess version and exact command, and saves PGNs, console logs, and fastchess
+resume state in the output directory. Incomplete matches, abnormal PGN terminations
 (including time forfeits), and fastchess PV/protocol warnings make the runner
 return a failure status. Output directories must be new and are ignored
-by Git. Keep the working network unchanged throughout a match.
+by Git. Keep both network files unchanged throughout a match.
 
 Optional `--sprt` enables normalized-Elo bounds [0, 5] with alpha/beta 0.05.
 Choose a sufficiently large round cap; reaching that cap without crossing an

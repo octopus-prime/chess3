@@ -11,6 +11,7 @@ import core.position;
 import core.move;
 import types.square;
 import types.score;
+import types.ply;
 import nnue.nnue;
 
 using namespace chess;
@@ -33,8 +34,7 @@ bool test_random_cache_transitions() {
         }
         const auto side = position.side();
         const auto expected = network->evaluate(
-            entries[side], entries[~side], position.by().size(),
-            !position.by(side, Q).empty(), !position.by(~side, Q).empty());
+            entries[side], entries[~side], position);
         return test_support::check(evaluator.evaluate(position) == expected,
                                    "random-walk cached evaluation matches a full accumulator rebuild");
     };
@@ -116,38 +116,166 @@ bool test_allocation_free_evaluation() {
                 king_scores[i] = evaluator.evaluate(positions[i]);
             else
                 correct &= evaluator.evaluate(positions[i]) == king_scores[i];
+            evaluator.reset_stack();
+            correct &= evaluator.evaluate_incremental(positions[i]) == king_scores[i];
         }
-        for (size_t i = 0; i < nnue_reference::cases.size(); ++i)
+        for (size_t i = 0; i < nnue_reference::cases.size(); ++i) {
             correct &= evaluator.evaluate(positions[king_positions + i]) == nnue_reference::cases[i].score;
+            evaluator.reset_stack();
+            correct &= evaluator.evaluate_incremental(positions[king_positions + i]) ==
+                nnue_reference::cases[i].score;
+            for (size_t ply = 1; ply < MAX_PLY; ++ply)
+                evaluator.push();
+            correct &= evaluator.evaluate_incremental(positions[king_positions + i]) ==
+                nnue_reference::cases[i].score;
+            for (size_t ply = 1; ply < MAX_PLY; ++ply)
+                evaluator.pop();
+        }
     }
     const auto after = test_allocation_count();
     return test_support::check(correct, "allocation test retains exact reference evaluations") &&
         test_support::check(after == before, "evaluation allocates nothing, including all cold king-cache entries");
 }
 
+bool test_incremental_stack() {
+    const auto network = nnue::load();
+    evaluator_t evaluator;
+    std::mt19937 random{20261107};
+    std::array<nnue::feature_buffer_t, 2> buffers;
+    std::array<nnue::entry_t, 2> rebuilt;
+    const auto matches = [&](const position_t& position) {
+        const auto features = nnue::active_features(position, buffers);
+        for (const side_t side : {WHITE, BLACK}) {
+            network->initialize(rebuilt[side]);
+            network->update(rebuilt[side], {}, features[side]);
+        }
+        const auto side = position.side();
+        return test_support::check(
+            evaluator.evaluate_incremental(position) == network->evaluate(
+                rebuilt[side], rebuilt[~side], position),
+            "lazy search-stack evaluation matches a full rebuild");
+    };
+    const auto check_delta = [&](const position_t& before, const position_t& after) {
+        const nnue::feature_state_t old_state{before}, new_state{after};
+        std::array<nnue::entry_t, 2> updated;
+        const auto old_features = nnue::active_features(before, buffers);
+        for (const side_t side : {WHITE, BLACK}) {
+            network->initialize(updated[side]);
+            network->update(updated[side], {}, old_features[side]);
+        }
+        std::array<nnue::feature_buffer_t, 2> removed, added;
+        const auto changes = network->changed_features(old_state, new_state, removed, added);
+        for (const side_t side : {WHITE, BLACK}) {
+            if (!nnue::compatible(old_state, new_state, side))
+                continue;
+            network->update(updated[side], changes[side][0], changes[side][1]);
+            const auto features = nnue::active_features(after, buffers);
+            network->initialize(rebuilt[side]);
+            network->update(rebuilt[side], {}, features[side]);
+            if (!test_support::check(
+                    std::ranges::equal(updated[side].accumulation, rebuilt[side].accumulation),
+                    "incremental deltas reproduce all 1024 accumulator lanes exactly"))
+                return false;
+        }
+        return true;
+    };
+    const position_t open_file{"n6k/8/8/8/8/8/8/RK6 w - -"};
+    const position_t blocked_file{"n6k/8/8/p7/8/P7/8/RK6 w - -"};
+    if (!check_delta(blocked_file, open_file) || !check_delta(open_file, blocked_file))
+        return false;
+
+    const position_t pawn_diagonal{"7k/8/5n2/8/8/2p5/1P6/BK6 w - -"};
+    const position_t changed_diagonal{"7k/8/5n2/8/8/2N5/1b6/BK6 w - -"};
+    if (!check_delta(pawn_diagonal, changed_diagonal) || !check_delta(changed_diagonal, pawn_diagonal))
+        return false;
+
+    const position_t before_pawn_capture{"7k/8/3p4/3p4/4P3/4P3/8/K7 w - -"};
+    const position_t after_pawn_capture{"7k/8/3p4/3P4/8/4P3/8/K7 b - -"};
+    if (!check_delta(before_pawn_capture, after_pawn_capture) ||
+        !check_delta(after_pawn_capture, before_pawn_capture))
+        return false;
+
+    const position_t before_rook_capture{"7k/8/8/8/8/8/1R4r1/K7 w - -"};
+    const position_t after_rook_capture{"7k/8/8/8/8/8/6R1/K7 b - -"};
+    if (!check_delta(before_rook_capture, after_rook_capture) ||
+        !check_delta(after_rook_capture, before_rook_capture))
+        return false;
+
+    for (const auto& test : nnue_reference::cases) {
+        position_t position{test.fen};
+        evaluator.reset_stack();
+        if (!matches(position))
+            return false;
+        std::array<move_t, 80> path;
+        size_t count = 0;
+        for (; count < path.size(); ++count) {
+            std::array<move_t, 256> buffer;
+            const auto moves = position.generate_all_moves(buffer);
+            if (moves.empty())
+                break;
+            const auto before = position;
+            path[count] = moves[random() % moves.size()];
+            position.do_move(path[count]);
+            evaluator.push();
+            if (!check_delta(before, position))
+                return false;
+            // Leave some frames unevaluated, as TT hits and check nodes do in search.
+            if (count % 3 != 1 && !matches(position))
+                return false;
+            if (!position.check()) {
+                position.do_null_move();
+                evaluator.push();
+                if (!matches(position))
+                    return false;
+                evaluator.pop();
+                position.undo_null_move();
+            }
+            const auto siblings = position.generate_all_moves(buffer);
+            if (!siblings.empty()) {
+                const auto move = siblings[random() % siblings.size()];
+                evaluator.push();
+                position.do_move(move);
+                if (!matches(position))
+                    return false;
+                position.undo_move(move);
+                evaluator.pop();
+            }
+        }
+        while (count) {
+            position.undo_move(path[--count]);
+            evaluator.pop();
+            if (!matches(position))
+                return false;
+        }
+    }
+    return true;
+}
+
 }
 
 bool run_evaluator_tests() {
     evaluator_t evaluator{};
+    if (!test_incremental_stack())
+        return false;
 
     position_t position{};
-    bool passed = test_support::check(evaluator.evaluate(position) == score_e{26},
+    bool passed = test_support::check(evaluator.evaluate(position) == score_e{72},
                                       "evaluator initial position");
 
     position.do_move(move_t{e2, e4});
-    passed &= test_support::check(evaluator.evaluate(position) == score_e{-12},
+    passed &= test_support::check(evaluator.evaluate(position) == score_e{-5},
                                   "evaluator after 1. e4");
 
     position.do_move(move_t{e7, e5});
-    passed &= test_support::check(evaluator.evaluate(position) == score_e{32},
+    passed &= test_support::check(evaluator.evaluate(position) == score_e{102},
                                   "evaluator after 1... e5");
 
     position = position_t{"1k6/8/8/8/3r4/2P5/8/K7 w - -"};
-    passed &= test_support::check(evaluator.evaluate(position) == score_e{-1513},
+    passed &= test_support::check(evaluator.evaluate(position) == score_e{-208},
                                   "evaluator custom position white to move");
 
     position = position_t{"1k6/8/8/8/3r4/2P5/8/K7 b - -"};
-    passed &= test_support::check(evaluator.evaluate(position) == score_e{2193},
+    passed &= test_support::check(evaluator.evaluate(position) == score_e{2180},
                                   "evaluator custom position black to move");
 
     // Test king moves and cache consistency compared to fresh evaluation
@@ -196,11 +324,19 @@ bool run_evaluator_tests() {
         move_case_t{"4k3/8/8/8/8/8/3q4/3RK3 w - - 0 1", {d1, d2}},
         move_case_t{"4k3/P7/8/8/8/8/8/4K3 w - - 0 1", {a7, a8, Q}},
         move_case_t{"4k3/P7/8/8/8/8/8/4K3 w - - 0 1", {a7, a8, N}},
+        move_case_t{"4k3/P7/8/8/8/8/8/4K3 w - - 0 1", {a7, a8, B}},
+        move_case_t{"4k3/P7/8/8/8/8/8/4K3 w - - 0 1", {a7, a8, R}},
+        move_case_t{"1r2k3/P7/8/8/8/8/8/4K3 w - - 0 1", {a7, b8, N}},
+        move_case_t{"r3k3/8/8/4n3/3P4/8/4P3/4K3 w - - 0 1", {d4, e5}},
+        move_case_t{"4k3/8/8/3p4/8/8/8/3RK3 w - - 0 1", {d1, d5}},
         move_case_t{"4k3/8/8/8/8/8/p7/4K3 b - - 0 1", {a2, a1, Q}}
     };
     for (const auto& test : moves) {
         position.setup(test.fen);
         const auto before = evaluator.evaluate(position);
+        evaluator.reset_stack();
+        passed &= test_support::check(evaluator.evaluate_incremental(position) == before,
+                                      "search-stack root matches the reference evaluator");
         std::array<move_t, 256> legal_buffer;
         const auto legal = position.generate_all_moves(legal_buffer);
         const bool valid = std::ranges::find(legal, test.move) != legal.end();
@@ -208,10 +344,16 @@ bool run_evaluator_tests() {
         if (!valid)
             continue;
         position.do_move(test.move);
+        evaluator.push();
         evaluator_t fresh;
         passed &= test_support::check(evaluator.evaluate(position) == fresh.evaluate(position),
                                       "cache refresh handles castling, en passant, queen capture, and promotion");
+        passed &= test_support::check(evaluator.evaluate_incremental(position) == fresh.evaluate(position),
+                                      "search-stack deltas handle special moves and refresh boundaries");
         position.undo_move(test.move);
+        evaluator.pop();
+        passed &= test_support::check(evaluator.evaluate_incremental(position) == before,
+                                      "search-stack pop restores the parent accumulator");
         passed &= test_support::check(evaluator.evaluate(position) == before,
                                       "cache refresh restores all three feature families after undo");
     }

@@ -135,67 +135,46 @@ bool test_static_eval_cache() {
     return passed;
 }
 
-// template <typename ScoredMove>
-// bool test_scored_move_sorting() {
-//     using namespace chess;
-//     using score_type = decltype(ScoredMove::score);
-//     constexpr std::array promotions{NO_TYPE, N, B, R, Q};
-//     uint32_t random = 0x12345678;
-//     for (size_t count = 0; count <= 256; ++count) {
-//         for (int pattern = 0; pattern < 8; ++pattern) {
-//             std::array<ScoredMove, 258> actual;
-//             for (size_t i = 0; i < actual.size(); ++i) {
-//                 random ^= random << 13;
-//                 random ^= random >> 17;
-//                 random ^= random << 5;
-//                 int score{};
-//                 switch (pattern) {
-//                     case 0: score = static_cast<int>(i); break;
-//                     case 1: score = -static_cast<int>(i); break;
-//                     case 2: score = 0; break;
-//                     case 3: score = static_cast<int>(random % 7) - 3; break;
-//                     case 4:
-//                         score = i % 2 ? std::numeric_limits<score_type>::max()
-//                                       : std::numeric_limits<score_type>::min();
-//                         break;
-//                     case 5: score = std::numeric_limits<score_type>::min(); break;
-//                     case 6: score = std::numeric_limits<score_type>::max(); break;
-//                     default:
-//                         if constexpr (sizeof(score_type) == sizeof(int16_t))
-//                             score = std::bit_cast<int16_t>(static_cast<uint16_t>(random));
-//                         else
-//                             score = std::bit_cast<int32_t>(random);
-//                         break;
-//                 }
-//                 actual[i] = {
-//                     move_t{square_e(i % 64), square_e((i / 64 + 17) % 64),
-//                            promotions[i % promotions.size()]},
-//                     static_cast<score_type>(score)
-//                 };
-//             }
-//             auto expected = actual;
-//             const auto reference = std::span{expected}.subspan(1, count);
-//             std::stable_sort(reference.begin(), reference.end(),
-//                              [](const ScoredMove& a, const ScoredMove& b) {
-//                                  return a.score > b.score;
-//                              });
-//             const auto before = test_allocation_count();
-//             sort_scored_moves(std::span{actual}.subspan(1, count));
-//             const auto after = test_allocation_count();
-//             if (!test_support::check(after == before, "scored move sorting allocates nothing"))
-//                 return false;
-//             if (!test_support::check(
-//                     std::ranges::equal(actual, expected, [](const ScoredMove& a, const ScoredMove& b) {
-//                         return a.move == b.move && a.score == b.score;
-//                     }),
-//                     "SIMD prefix and scalar tail match stable sorting without touching surrounding moves")) {
-//                 std::cerr << "Move count: " << count << ", score pattern: " << pattern << '\n';
-//                 return false;
-//             }
-//         }
-//     }
-//     return true;
-// }
+bool test_scored_move_sorting() {
+    using namespace chess;
+    constexpr std::array promotions{NO_TYPE, N, B, R, Q};
+    uint32_t random = 0x12345678;
+    for (size_t count = 0; count <= 256; ++count) {
+        for (int pattern = 0; pattern < 3; ++pattern) {
+            std::array<scored_move_t, 258> actual;
+            for (size_t i = 0; i < actual.size(); ++i) {
+                random ^= random << 13;
+                random ^= random >> 17;
+                random ^= random << 5;
+                const int16_t score = pattern == 0 ? std::bit_cast<int16_t>(static_cast<uint16_t>(random))
+                    : pattern == 1 ? static_cast<int16_t>(int(random % 7) - 3)
+                    : i % 2 ? std::numeric_limits<int16_t>::max() : std::numeric_limits<int16_t>::min();
+                actual[i] = {
+                    move_t{square_e(i % 64), square_e(i / 64 + 17), promotions[i % promotions.size()]},
+                    score_e(score)
+                };
+            }
+            auto expected = actual;
+            const auto reference = std::span{expected}.subspan(1, count);
+            std::stable_sort(reference.begin(), reference.end(),
+                             [](const auto& a, const auto& b) { return a.score > b.score; });
+            const auto before = test_allocation_count();
+            sort_scored_moves(std::span{actual}.subspan(1, count));
+            const auto after = test_allocation_count();
+            if (!test_support::check(after == before, "scored move sorting allocates nothing"))
+                return false;
+            if (!test_support::check(
+                    std::ranges::equal(actual, expected, [](const auto& a, const auto& b) {
+                        return a.move == b.move && a.score == b.score;
+                    }),
+                    "scored move sorting matches stable sort and leaves surrounding records untouched")) {
+                std::cerr << "Move count: " << count << ", score pattern: " << pattern << '\n';
+                return false;
+            }
+        }
+    }
+    return true;
+}
 
 template <bool Scored = false>
 bool test_move_ordering(const bool with_continuation = false) {
@@ -232,20 +211,15 @@ bool test_move_ordering(const bool with_continuation = false) {
 
     sorter_t sorter{position, moves, best, killers, history,
                     with_continuation ? &continuation : nullptr};
-    auto ordered = [&] {
-        // if constexpr (Scored)
-            return sorter() | std::views::transform([](const scored_move_t& sm) { return sm.move; });
-        // else
-        //     return ordered_moves(position, moves, best, killers, history,
-        //                          with_continuation ? &continuation : nullptr);
-    }();
+    auto ordered = sorter();
     std::array<move_t, 256> actual;
     size_t count{};
     int previous_phase = -1;
     move_t previous_move{};
     size_t previous_killer_rank{};
     size_t phase_counts[5]{};
-    for (const move_t move : ordered) {
+    for (const scored_move_t& sm : ordered) {
+        const move_t move = sm.move;
         const int phase = move == best ? 0 :
             position.tactical(move) && position.see(move) >= 0 ? 1 :
             move == killers[0] || move == killers[1] ? 2 :
@@ -253,6 +227,14 @@ bool test_move_ordering(const bool with_continuation = false) {
         passed &= test_support::check(phase >= previous_phase,
                                       "move ordering follows the five phases");
         ++phase_counts[phase];
+        if (phase == 1 || phase == 4)
+            passed &= test_support::check(sm.score == position.see(move),
+                                          "tactical pruning can reuse the cached SEE");
+        if (phase == 3)
+            passed &= test_support::check(
+                sm.score == history.score(position.at(move.from()), move.to(),
+                                           with_continuation ? &continuation : nullptr),
+                "quiet pruning receives the combined history, not SEE");
 
         passed &= test_support::check(contains(move), "ordered move is legal");
         passed &= test_support::check(
@@ -541,14 +523,22 @@ constexpr bool test_history_updates() {
     history.update(WN, f3, -history_t::LIMIT);
     history.update(BN, f6, history_t::LIMIT);
     return history.get(WN, f3) == -history_t::LIMIT &&
-        history.get(BN, f6) == history_t::LIMIT &&
-        history_t::bonus(0) == 0 && history_t::bonus(1) == 16 &&
-        history_t::bonus(2) == 64 && history_t::bonus(11) == 1936 &&
-        history_t::bonus(12) == 2048 &&
-        history_t::bonus(std::numeric_limits<ply_t>::max()) == 2048;
+        history.get(BN, f6) == history_t::LIMIT;
 }
 
 static_assert(test_history_updates());
+
+constexpr bool test_history_cutoff_bonus() {
+    using namespace chess;
+    return history_t::cutoff_bonus(2, false, PAWN, PAWN) == 144 &&
+        history_t::cutoff_bonus(2, false, PAWN, KNIGHT) == 144 &&
+        history_t::cutoff_bonus(2, false, PAWN, DRAW) == 64 &&
+        history_t::cutoff_bonus(2, true, DRAW, PAWN) == 64 &&
+        history_t::cutoff_bonus(11, false, PAWN, PAWN) == 2048 &&
+        history_t::cutoff_bonus(std::numeric_limits<ply_t>::max(), false, PAWN, PAWN) == 2048;
+}
+
+static_assert(test_history_cutoff_bonus());
 
 constexpr bool test_killer_heights() {
     using namespace chess;
@@ -630,7 +620,7 @@ bool test_selective_search() {
     };
     constexpr std::array cases{
         case_t{"rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
-               {e2, e4}, 200000},
+               {c2, c4}, 200000},
         case_t{"r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1",
                {e2, a6}, 400000},
         case_t{"r1b2rk1/2q1b1pp/p2ppn2/1p6/3QP3/1BN1B3/PPP3PP/R4RK1 w - - 0 1",
@@ -732,7 +722,7 @@ bool run_mate_tests() {
 bool run_engine_tests() {
     bool passed = test_tt_mate_scores();
     passed &= test_static_eval_cache();
-    // passed &= test_scored_move_sorting<chess::scored_move_t>();
+    passed &= test_scored_move_sorting();
     passed &= test_sorter_history_limits();
     passed &= test_move_ordering();
     passed &= test_move_ordering(true);
