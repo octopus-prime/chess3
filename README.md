@@ -469,7 +469,8 @@ The network file format and wrapping int16 accumulator arithmetic are unchanged.
 Search uses a lazy, fixed-capacity accumulator stack. `push()` invalidates the
 child frame and `pop()` restores the parent; TT hits and other nodes that skip
 evaluation do not build features. On evaluation, a compact board snapshot is
-compared with the nearest evaluated ancestor. Piece-square deltas, threats from
+compared with the nearest evaluated ancestor. The snapshot copies the position's
+piece array and piece-type bitboards directly. Piece-square deltas, threats from
 changed attackers or affected stationary attackers (including remote slider
 x-rays), and pawn pairs with changed endpoints are applied to the ancestor's
 accumulators. Both perspectives share change detection and attack generation.

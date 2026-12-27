@@ -45,6 +45,7 @@ struct position_t final {
   constexpr position_t(const std::string_view fen) noexcept;
   constexpr void setup(const std::string_view fen) noexcept;
   constexpr piece_t at(const square_t square) const noexcept;
+  constexpr const std::array<piece_t, MAX_SQUARE>& pieces() const noexcept;
   constexpr squares_t by() const noexcept;
   constexpr squares_t by(const side_t side) const noexcept;
   constexpr squares_t by(const type_t type) const noexcept;

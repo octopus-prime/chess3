@@ -14,6 +14,10 @@ constexpr piece_t position_t::at(const square_t square) const noexcept {
     return _piece_at_square[square];
 }
 
+constexpr const std::array<piece_t, MAX_SQUARE>& position_t::pieces() const noexcept {
+    return _piece_at_square;
+}
+
 constexpr squares_t position_t::by() const noexcept {
     return _occupied_by_side[WHITE] | _occupied_by_side[BLACK];
 }

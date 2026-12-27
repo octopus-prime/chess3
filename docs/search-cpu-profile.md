@@ -512,3 +512,29 @@ Strict search A/B against `f0274e8`, pinned to the same CPU with
 
 Search scores, node counts, PVs and best moves matched throughout. The
 positive first result did not repeat, so the existing kernel was restored.
+
+## Follow-up: transposition table probes and NNUE snapshots
+
+Two transposition-table experiments kept the existing bucket assignments and
+replacement policy: exact reciprocal multiplication in place of runtime
+modulo, and an AVX2 lookup of six packed keys in one cache-line bucket.
+Neither improved throughput at both depths, so neither was retained.
+
+The retained NNUE change copies the position's existing piece array and
+piece-type bitboards into each snapshot, rather than rebuilding them by
+walking the occupied squares. Snapshot lifetime and feature updates are
+unchanged.
+
+Strict A/B used the same Release baseline (`f1cd5c2`) and network
+(`nn-36f9fbc7c134.nnue`) on logical CPU 4 of a Ryzen 7 9800X3D:
+
+| Candidate | Depth 18, eight rounds | Depth 20, four rounds |
+|---|---:|---:|
+| Exact reciprocal bucket index | -1.27% | +0.37% |
+| SIMD transposition-table probe | -0.52% | -0.36% |
+| Direct snapshot copy | +1.79% | +2.44% |
+| Direct snapshot copy, repeat | +3.36% | +2.62% |
+
+The snapshot improved throughput on Startpos, Kiwipete and the promotion
+position at both depths in both runs. All 11 tests passed, and all candidates
+matched the baseline's scores, node counts, PVs and best moves.

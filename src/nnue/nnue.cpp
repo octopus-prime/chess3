@@ -315,12 +315,10 @@ std::span<uint32_t> active_features(const position_t& position, const side_t sid
 }
 
 feature_state_t::feature_state_t(const position_t& position) noexcept
-    : occupied(position.by()),
+    : pieces(position.pieces()), occupied(position.by()),
       kings{position.by(WHITE, K).front(), position.by(BLACK, K).front()} {
-    for (const square_t square : occupied) {
-        pieces[square] = position.at(square);
-        by_type[pieces[square].type()].set(square);
-    }
+    for (const type_t type : {P, N, B, R, Q, K})
+        by_type[type] = position.by(type);
     const bool heavy = !(by_type[R] | by_type[Q]).empty();
     for (const side_t side : {WHITE, BLACK})
         blocks[side] = !position.by(~side, Q).empty() ? 2 : heavy ? 1 : 0;
