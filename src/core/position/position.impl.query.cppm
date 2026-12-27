@@ -75,7 +75,9 @@ constexpr bool position_t::check() const noexcept {
 }
 
 constexpr bool position_t::tactical(const move_t move) const noexcept {
-    return move.promotion() != NO_TYPE || at(move.to()).type() != NO_TYPE || (at(move.from()).type() == P && en_passant()[move.to()]);
+    const auto to = move.to();
+    return move.promotion() != NO_TYPE || at(to).type() != NO_TYPE ||
+        (en_passant()[to] && at(move.from()).type() == P);
 }
 
 constexpr int position_t::mvv_lva(const move_t move) const noexcept {

@@ -616,3 +616,47 @@ and both binaries pinned to logical CPU 4:
 All three benchmark positions sped up at both depths in both runs. Scores,
 node counts, PVs and best moves matched. All 11 tests passed, including exact
 feature comparisons between single- and two-perspective enumeration.
+
+## Follow-up: near-root quiet history (not retained)
+
+The candidate kept one extra piece/destination history for each of plies 1–3,
+reset at the start of each search. Quiet cutoffs trained it with the normal
+gravity bonus and malus. Half of its value was added only for quiet ordering;
+the TT and tactical phases, pruning scores and LMR formula were unchanged.
+
+Fixed-depth A/B used the first 36 positions from Stockfish `081a29c1`'s
+default benchmark (before the synthetic high-threat positions), alternating
+engine order on logical CPU 4. Time was inferred from the final UCI node and
+NPS reports. Baseline was Chess3 `0b55f55`; both builds used the same net.
+
+| Depth | Total nodes | Total time | Median per-position time | Changed best moves |
+|---|---:|---:|---:|---:|
+| 14 | -10.94% | -9.90% | +3.71% | 3 of 36 |
+| 17 | -7.65% | -6.84% | -1.15% | 2 of 36 |
+
+A color-reversed match on `LowDraw1000.pgn` at `2+0.02` (80 opening pairs,
+seed `20261018`, six concurrent games) returned 21 wins, 32 losses and
+107 draws for the candidate: 46.56%, or -23.92 ± 24.79 Elo as reported by
+fastchess with the sign oriented toward the candidate. The interval includes
+zero. All 11 tests passed, but the faster aggregate fixed-depth search did not
+translate into a positive match result, so the change was not retained.
+
+## Follow-up: tactical move classification
+
+The first candidate marked quiet moves internally to avoid classifying them
+again during partitioning, preserving the packed SIMD sort layout and emitted
+scores. It also reused the search loop's classification at cutoffs. It did
+not improve the depth-20 runs and was reverted.
+
+The retained candidate instead checks whether the destination is an en
+passant square before reading the piece on the source square. Promotions
+and ordinary captures still short-circuit first. No move ordering changed.
+
+Strict Release A/B used the same net and logical CPU 4, with eight rounds
+at depth 18 and four at depth 20. Both candidates matched scores, nodes,
+PVs and best moves in every run.
+
+| Candidate | Depth 18 NPS | Depth 20 NPS |
+|---|---:|---:|
+| Quiet marker | +1.74% / +1.35% | -0.48% / -0.13% |
+| En passant square first | +0.90% / +0.91% | +1.03% / +1.08% |
