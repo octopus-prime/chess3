@@ -538,3 +538,81 @@ Strict A/B used the same Release baseline (`f1cd5c2`) and network
 The snapshot improved throughput on Startpos, Kiwipete and the promotion
 position at both depths in both runs. All 11 tests passed, and all candidates
 matched the baseline's scores, node counts, PVs and best moves.
+
+## Follow-up: PSQ setup, reduction logs and NNUE inference (not retained)
+
+Each candidate was benchmarked independently against Release `fffdd77` with
+the same network, on logical CPU 4 of the Ryzen 7 9800X3D:
+
+| Candidate | Depth 18, eight rounds | Depth 20, four rounds |
+|---|---:|---:|
+| Reuse king orientation and piece-square bucket base across features | +1.42% | +0.65% |
+| Reuse piece-square setup, repeat | -0.39% | -0.42% |
+| Cache logarithms in the late-move reduction formula | +1.08% | -0.57% |
+| Clamp before squaring to use 32-bit SIMD NNUE activation | -0.42% | +0.09% |
+| Branchless second affine layer with two independent sums | +0.28% | -1.15% |
+
+All candidates passed the 11 tests and matched baseline scores, nodes, PVs
+and best moves. None showed a repeatable gain at both depths.
+
+## Current search-worker profile — 2026-12-27
+
+Source `fffdd77`, clean engine sources, `nn-36f9fbc7c134.nnue`, and Clang
+22.1.8 with `-O3 -g -DNDEBUG -march=native` and ThinLTO. Ran on logical CPU
+4 of the Ryzen 7 9800X3D. Captured three alternating runs per position with
+`perf record -e cpu-clock:u -F 499 --call-graph dwarf,8192`. Counted only
+worker samples with a search frame, assigning each once to the nearest
+recognized inline frame or source region. The profiled searches matched the
+ordinary Release binary's scores, node counts, PVs and best moves at the
+measured depths. These are sampled CPU shares, not throughput measurements.
+
+| Exclusive CPU sample group | Startpos, depth 22 | Kiwipete, depth 20 |
+|---|---:|---:|
+| Accumulator update | 23.0% (2,064) | 23.5% (1,431) |
+| Feature deltas, including weight prefetch | 18.5% (1,662) | 15.8% (962) |
+| First affine layer | 11.4% (1,020) | 12.7% (770) |
+| Search transposition table | 8.3% (748) | 10.1% (615) |
+| SEE and move ordering | 7.2% (647) | 6.7% (407) |
+| Full feature enumeration on refresh | 6.0% (541) | 8.4% (511) |
+| Other inference | 5.2% (471) | 4.4% (268) |
+| Evaluator overhead and static-eval cache | 4.5% (400) | 4.0% (243) |
+| Move generation | 3.4% (304) | 2.8% (169) |
+| Move execution and repetition | 3.2% (287) | 3.3% (203) |
+| Check prediction | 2.6% (237) | 1.6% (96) |
+| Refresh bookkeeping | 1.9% (174) | 2.5% (150) |
+| Snapshot construction | 0.09% (8) | 0.25% (15) |
+| Other search | 4.6% (413) | 3.9% (240) |
+| **Search-worker samples** | **8,976** | **6,080** |
+| **Nodes per run** | **8,775,401** | **5,854,297** |
+
+The same-sign row-pair loop remains the largest individual hotspot
+(1,782 / 1,211 samples, about 20% of search CPU on both positions). Snapshot
+construction now accounts for fewer than 0.3% of samples on either position.
+That share is not a direct before/after speed comparison.
+
+Full refresh is a separate target from incremental deltas: approximately
+92% of full-enumeration samples are attributed to the single-perspective
+path (499 of 541 / 469 of 511), and threat traversal and indexing account
+for at least half of full-enumeration samples (277 / 299). A focused next
+A/B is to mask out target piece types that cannot produce a threat feature
+before visiting the target squares. These pieces must still block slider
+rays; filter the attack result, not the occupancy passed to attack generation.
+
+## Follow-up: threat target masks for single-perspective refresh (retained)
+
+The single-perspective feature loop now builds target masks from the existing
+threat mapping and piece-type bitboards. The attack generator still sees the
+complete board occupancy, but only eligible targets are visited. The
+two-perspective and incremental paths are unchanged.
+
+Strict Release A/B against `fffdd77`, with the same network on both sides
+and both binaries pinned to logical CPU 4:
+
+| Run | Depth 18, eight rounds | Depth 20, four rounds |
+|---|---:|---:|
+| Initial | +1.41% | +1.12% |
+| Repeat | +2.77% | +1.84% |
+
+All three benchmark positions sped up at both depths in both runs. Scores,
+node counts, PVs and best moves matched. All 11 tests passed, including exact
+feature comparisons between single- and two-perspective enumeration.

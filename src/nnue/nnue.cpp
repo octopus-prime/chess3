@@ -235,9 +235,9 @@ uint32_t pair_index(const square_t king, const square_t from, const square_t to,
     return oriented_pair_index(orientation(king, perspective), from, to, color, paired_color, perspective);
 }
 
-template<size_t N>
+template<size_t Perspectives>
 static std::array<std::span<uint32_t>, 2> enumerate_features(
-    const position_t& position, const std::array<side_t, N>& perspectives,
+    const position_t& position, const std::array<side_t, Perspectives>& perspectives,
     const std::array<std::span<uint32_t>, 2>& buffers) noexcept {
     std::array<size_t, 2> counts{};
     const square_t kings[] = {position.by(WHITE, K).front(), position.by(BLACK, K).front()};
@@ -252,6 +252,21 @@ static std::array<std::span<uint32_t>, 2> enumerate_features(
         queens[WHITE] ? size_t{2} : any_heavy_pieces ? size_t{1} : size_t{0}
     };
     const auto occupied = position.by();
+    const auto targets_for = [&]<type_e Attacker>() {
+        squares_t targets;
+        for (const type_t target : {P, N, B, R, Q, K})
+            if (target_map[Attacker - 1][target - 1] >= 0)
+                targets |= position.by(target);
+        return targets;
+    };
+    const auto valid_targets = [&] {
+        if constexpr (Perspectives == 1)
+            return std::array{squares_t{}, targets_for.template operator()<P>(),
+                targets_for.template operator()<N>(), targets_for.template operator()<B>(),
+                targets_for.template operator()<R>(), targets_for.template operator()<Q>()};
+        else
+            return std::array<squares_t, 0>{};
+    }();
     assert(occupied.size() <= 32 && position.by(P).size() <= 16);
     for (const square_t from : occupied) {
         const auto piece = position.at(from);
@@ -270,11 +285,18 @@ static std::array<std::span<uint32_t>, 2> enumerate_features(
             attack_offsets[type] + 29904 * (piece.side() != WHITE),
             attack_offsets[type] + 29904 * (piece.side() != BLACK)
         };
-        for (const square_t to : attacks(piece.type(), from, occupied, piece.side()) & occupied) {
+        // Ineligible targets still block sliding attacks.
+        auto targets = attacks(type, from, occupied, piece.side());
+        if constexpr (Perspectives == 1)
+            targets &= valid_targets[type];
+        else
+            targets &= occupied;
+        for (const square_t to : targets) {
             const auto target = position.at(to);
             const int mapped = target_map[type - 1][target.type() - 1];
-            if (mapped < 0)
-                continue;
+            if constexpr (Perspectives != 1)
+                if (mapped < 0)
+                    continue;
             for (const auto side : perspectives) {
                 const auto oriented_to = uint8_t(to) ^ flips[side];
                 if (oriented_from[side] < oriented_to && type == target.type() &&
