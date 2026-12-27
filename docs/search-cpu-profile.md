@@ -660,3 +660,56 @@ PVs and best moves in every run.
 |---|---:|---:|
 | Quiet marker | +1.74% / +1.35% | -0.48% / -0.13% |
 | En passant square first | +0.90% / +0.91% | +1.03% / +1.08% |
+
+## Follow-up: aspiration windows
+
+A temporary trace recorded each root attempt's bounds, score and nodes
+using Chess3 `958f4fe` and the first 36 positions of Stockfish `081a29c1`'s
+default benchmark. At depth 20 the traced build matched the baseline at
+every completed depth (score, nodes, PV and best move).
+
+Of 576 narrow-window iterations (depths 5–20), 273 (47.4%) retried at least
+once: 173 fail-low attempts and 269 fail-high attempts. Failed attempts
+visited 20.07 million nodes (26.1% of all search nodes). That is not a
+potential saving of 26.1%: earlier attempts populate the TT and histories
+for later ones. The previous iteration's absolute score change predicted
+retry frequency, but not high node cost. For changes below 25, from 25–49,
+from 50–99, and of at least 100 (internal score units), retry rates were
+33.5%, 45.1%, 63.8%, and 68.1%, respectively. Several of the most expensive
+failures followed no score change at all.
+
+The adaptive candidate adds half of the preceding score change to the
+initial half-window (`25 + 2 * depth`) when the absolute change is at least
+50 and the previous score is not decisive. The addition is capped at the
+original half-window. The wide candidate doubles the starting half-window
+unconditionally. Full-window cases and the widening rule after a failure
+stay unchanged in both candidates.
+
+Same-network A/B on the same 36 positions used logical CPU 4 and alternated
+engine order. Time was inferred from the final UCI node and NPS reports.
+
+| Candidate | Depth | Total nodes | Total time | Median per-position time | Faster positions | Changed best moves |
+|---|---:|---:|---:|---:|---:|---:|
+| Adaptive | 17 | -4.46% | -5.10% | -5.20% | 25 of 36 | 0 |
+| Adaptive | 20 | -8.53% | -9.28% | -7.58% | 26 of 36 | 1 |
+| Double width | 17 | -2.90% | -1.48% | -4.34% | 20 of 36 | 3 |
+| Double width | 20 | -6.74% | -6.05% | -7.28% | 24 of 36 | 4 |
+
+Only the adaptive candidate advanced to equal-time matches. The first,
+at `2+0.02` with `LowDraw1000.pgn` (80 color-reversed opening pairs,
+seed `20261227`, concurrency six), yielded 25 wins, 18 losses and 117 draws
+for the candidate: 52.19%, or +15.21 ± 27.15 Elo. The result is oriented
+from the candidate's perspective and the game counts were checked against
+the PGN.
+
+The second match, at `3+0.03` with seed `20261228` (otherwise identical
+settings), yielded 20 wins, 22 losses and 118 draws for the candidate:
+49.38%, or -4.34 ± 22.54 Elo, again checked against the PGN. Both intervals
+include zero. Across both time controls, the candidate scored 50.78%
+(45 wins, 40 losses and 235 draws). The adaptive variant was retained for
+its fixed-depth time savings, not on the basis of a confirmed Elo gain.
+The unconditional double-width variant was not retained.
+
+A final A/B of the retained build reproduced the node reductions and
+measured 5.22% and 8.97% less total time at depths 17 and 20, respectively.
+All 11 tests passed.
