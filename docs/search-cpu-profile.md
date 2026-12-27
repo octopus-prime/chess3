@@ -661,7 +661,7 @@ PVs and best moves in every run.
 | Quiet marker | +1.74% / +1.35% | -0.48% / -0.13% |
 | En passant square first | +0.90% / +0.91% | +1.03% / +1.08% |
 
-## Follow-up: aspiration windows
+## Follow-up: aspiration windows (adaptive variant reverted)
 
 A temporary trace recorded each root attempt's bounds, score and nodes
 using Chess3 `958f4fe` and the first 36 positions of Stockfish `081a29c1`'s
@@ -706,10 +706,38 @@ The second match, at `3+0.03` with seed `20261228` (otherwise identical
 settings), yielded 20 wins, 22 losses and 118 draws for the candidate:
 49.38%, or -4.34 ± 22.54 Elo, again checked against the PGN. Both intervals
 include zero. Across both time controls, the candidate scored 50.78%
-(45 wins, 40 losses and 235 draws). The adaptive variant was retained for
+(45 wins, 40 losses and 235 draws). The adaptive variant was initially merged for
 its fixed-depth time savings, not on the basis of a confirmed Elo gain.
 The unconditional double-width variant was not retained.
 
-A final A/B of the retained build reproduced the node reductions and
+A final A/B of the adaptive build reproduced the node reductions and
 measured 5.22% and 8.97% less total time at depths 17 and 20, respectively.
-All 11 tests passed.
+All 11 tests passed. The adaptive variant was later reverted, restoring the
+original depth-based initial half-window.
+
+## Follow-up: move-generation shortcuts (not retained)
+
+At depth 20 with `CHESS_MOVEGEN_STATS`, the recorded TT-move cutoffs
+(out of check only) were 74,000 of 539,317 full lists in Startpos, 52,855
+of 780,115 in Kiwipete, and 26,739 of 571,038 in Promotion. Null-move
+cutoffs accounted for another 9.2%, 6.5%, and 4.1%, respectively. These
+are cutoff frequencies, not expected speedups: moving the TT move before
+full generation would add a standalone legality check, and null-move
+pruning currently requires more than eight legal moves.
+
+Two smaller alternatives were tested independently against `0627b9e`.
+The first enumerated only enemy sliders aligned with the king and tested
+for exactly one friendly piece between them, replacing the eight separate
+ray scans. The second skipped building the opponent attack map when no
+destination in the current move filter was adjacent to the king.
+
+Strict Release A/B on logical CPU 4 used the same net, eight rounds at
+depth 18 and four at depth 20. Scores, nodes, PVs and best moves matched,
+and all 11 tests passed for both candidates.
+
+| Candidate | Depth 18 NPS | Depth 20 NPS |
+|---|---:|---:|
+| Aligned slider scan | -0.11% / +0.23% | -0.21% / -1.07% |
+| Skip unneeded king attack map | -1.27% / -0.07% | -0.22% / -1.54% |
+
+Neither shortcut produced a repeatable gain, so both were reverted.

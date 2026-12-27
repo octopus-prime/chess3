@@ -311,10 +311,9 @@ searched that deeply; quiet sacrifices and zugzwang remain potential weaknesses.
   In check, every legal evasion is retained.
 - Mate-distance bounds constrain non-root nodes. TT bounds cause direct cutoffs
   only at Non-PV nodes rather than narrowing a PV window. Aspiration starts at
-  depth five for non-decisive scores. If the last two completed scores are
-  non-decisive and differ by at least 50 internal score units, the initial
-  half-window grows by half that change, capped at twice its original width.
-  Failed bounds widen until the result fits or the full window is reached.
+  depth five for non-decisive scores with an initial half-window of
+  `25 + 2 * depth` internal score units. Failed bounds widen until the result
+  fits or the full window is reached.
 
 Clock polling is amortized over 1024 nodes in both full search and quiescence.
 Aborted iterations restore the position and keep the last completed score and

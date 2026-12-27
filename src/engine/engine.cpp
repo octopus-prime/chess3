@@ -109,7 +109,6 @@ score_t engine_t::run(const ply_t max_depth, const std::chrono::steady_clock::du
     _stop = stop;
     _node_limit = node_limit;
     score_t score{DRAW};
-    score_t previous_score{DRAW};
     move_t best_move{};
     const auto legal = _position.generate_all_moves(buffer);
     if (!legal.empty())
@@ -122,10 +121,9 @@ score_t engine_t::run(const ply_t max_depth, const std::chrono::steady_clock::du
     for (unsigned depth = 1; depth <= max_depth; ++depth) {
         if (interrupted() || steady_clock::now() >= start + soft_limit)
             break;
-        const score_t next = asearch(score, previous_score, static_cast<ply_t>(depth));
+        const score_t next = asearch(score, static_cast<ply_t>(depth));
         if (next.ignore())
             break;
-        previous_score = score;
         score = next;
         const auto end = steady_clock::now();
         const auto ns = std::max(duration_cast<nanoseconds>(end - start).count(), int64_t{1});
@@ -159,11 +157,8 @@ score_t engine_t::run(const ply_t max_depth, const std::chrono::steady_clock::du
     return score;
 }
 
-score_t engine_t::asearch(const score_t eval, const score_t previous_eval, const ply_t depth) noexcept {
+score_t engine_t::asearch(const score_t eval, const ply_t depth) noexcept {
     int delta = 25 + 2 * depth;
-    const int jump = std::abs(int(eval) - int(previous_eval));
-    if (!previous_eval.decisive() && jump >= 50)
-        delta += std::min(jump / 2, delta);
     int alpha = depth < 5 || eval.decisive() ? MIN : std::max(int{MIN}, int(eval) - delta);
     int beta = depth < 5 || eval.decisive() ? MAX : std::min(int{MAX}, int(eval) + delta);
     for (;;) {
