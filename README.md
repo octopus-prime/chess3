@@ -207,11 +207,19 @@ the same conversion; ordinary evaluations and ignore sentinels are unchanged.
 
 The TT also owns a separate direct-mapped static-evaluation cache with 65,536
 entries (about 1 MiB). Each entry verifies the complete 64-bit position hash and
-stores only the raw side-to-move NNUE score, never a search bound or mate-distance
+stores only the static side-to-move score, never a search bound or mate-distance
 adjustment. Main search and quiescence share it through `engine_t::evaluate()`.
 The evaluator currently depends only on hashed board state, not the halfmove
 clock or repetition history; any future rule-50 scaling must be applied after
-the cached raw evaluation. A miss runs the normal accumulator-based evaluator.
+the cached static evaluation. On a miss, exact KQK, KRK, KBBK and KBNK material
+use a handcrafted evaluation before falling back to NNUE. Winning scores
+start at 10,000, below the mate range. Driving the defender to the edge and
+restricting its space matter more than king proximity. KQK and KRK reward
+shrinking the box cut off by the major piece; KBBK rewards driving the defender
+into any corner, while KBNK gives extra weight to the last steps toward a
+corner of the bishop's color.
+Same-colored bishop pairs, stalemate, and an immediate legal capture that leaves
+insufficient material receive a draw score.
 The cache is allocated once with the TT and cleared with it, including after
 each UCI search. The six-entry TT buckets and replacement strategy are unchanged.
 
@@ -598,7 +606,8 @@ cd build
 ```
 
 `perft` prints perft timings for depths one through six over the benchmark FENs.
-`chess3` runs a UCI command loop and uses NNUE evaluation. Tests do not run during
+`chess3` runs a UCI command loop and uses NNUE with specialized technical
+endgame evaluation. Tests do not run during
 application startup.
 
 ## UCI and match testing

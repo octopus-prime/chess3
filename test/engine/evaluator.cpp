@@ -20,6 +20,78 @@ size_t test_allocation_count() noexcept;
 
 namespace {
 
+score_t expected_evaluation(const position_t& position, int nnue_score) {
+    return evaluate_endgame(position).value_or(score_e(nnue_score));
+}
+
+bool test_technical_endgames() {
+    evaluator_t evaluator;
+    const auto evaluate = [&](std::string_view fen) {
+        return evaluator.evaluate(position_t{fen});
+    };
+    struct case_t {
+        std::string_view center, edge;
+    };
+    constexpr std::array cases{
+        case_t{"8/3k4/8/8/8/8/3K4/1Q6 w - -", "8/k7/8/8/8/8/3K4/1Q6 w - -"},
+        case_t{"8/3k4/8/8/8/8/3K4/1R6 w - -", "8/k7/8/8/8/8/3K4/1R6 w - -"},
+        case_t{"8/3k4/8/8/8/8/3K4/2B2B2 w - -", "8/k7/8/8/8/8/3K4/2B2B2 w - -"}
+    };
+    bool passed = true;
+    for (const auto& test : cases) {
+        const auto center = evaluate(test.center);
+        const auto edge = evaluate(test.edge);
+        passed &= test_support::check(center >= 10000 && edge > center && !edge.decisive(),
+                                      "KQK, KRK and KBBK reward driving the king to the edge");
+        evaluator.reset_stack();
+        passed &= test_support::check(evaluator.evaluate_incremental(position_t{test.edge}) == edge,
+                                      "incremental evaluation uses the same endgame score");
+    }
+
+    const auto right_corner = evaluate("7k/8/8/8/3K4/8/5N2/2B5 w - -");
+    const auto wrong_corner = evaluate("k7/8/8/8/3K4/8/5N2/2B5 w - -");
+    passed &= test_support::check(wrong_corner >= 10000 && right_corner > wrong_corner &&
+                                  !right_corner.decisive(),
+                                  "KBNK rewards the corner of the bishop's color");
+    passed &= test_support::check(evaluate("k7/8/8/8/3K4/8/5N2/1B6 w - -") >
+                                  evaluate("7k/8/8/8/3K4/8/5N2/1B6 w - -"),
+                                  "changing bishop color reverses the preferred corner");
+    passed &= test_support::check(evaluate("2b5/5n2/8/3k4/8/8/8/7K b - -") == right_corner &&
+                                  evaluate("7k/8/8/8/3K4/8/5N2/2B5 b - -") == -right_corner,
+                                  "endgame scores respect color reflection and side to move");
+    const auto near_king = evaluate("4k3/8/8/8/4K3/8/8/R7 w - -");
+    const auto far_king = evaluate("4k3/8/8/8/8/8/4K3/R7 w - -");
+    passed &= test_support::check(near_king > far_king,
+                                  "KRK rewards the attacking king approaching");
+    const auto next_to_corner = evaluate("6k1/8/8/8/3K4/8/5N2/2B5 w - -");
+    passed &= test_support::check(right_corner - next_to_corner > near_king - far_king,
+                                  "reaching the correct KBNK corner outweighs one king approach step");
+    passed &= test_support::check(evaluate("8/8/4k3/8/R7/8/8/K7 w - -") >
+                                  evaluate("8/8/4k3/8/8/8/R7/K7 w - -"),
+                                  "KRK rewards shrinking the defender's box before it moves");
+    passed &= test_support::check(evaluate("k7/8/8/8/8/8/3K4/2B2B2 w - -") >
+                                  evaluate("3k4/8/8/8/8/8/3K4/2B2B2 w - -"),
+                                  "KBBK rewards driving the defender along the edge to a corner");
+
+    passed &= test_support::check(evaluate("4k3/8/8/8/8/8/3K4/2B1B3 w - -") == DRAW,
+                                  "two same-colored bishops are insufficient to mate a bare king");
+    passed &= test_support::check(evaluate("k7/8/1QK5/8/8/8/8/8 b - -") == DRAW,
+                                  "stalemate receives no endgame win bonus");
+    passed &= test_support::check(!evaluate_endgame(position_t{"4k3/8/8/8/8/8/3K4/2N1N3 w - -"}) &&
+                                  !evaluate_endgame(position_t{"4k3/p7/8/8/8/8/3K4/1R6 w - -"}),
+                                  "KNNK and material beyond the exact match still use NNUE");
+
+    position_t hanging_queen{"7k/6Q1/8/8/8/8/8/K7 b - -"};
+    evaluator.reset_stack();
+    passed &= test_support::check(evaluator.evaluate_incremental(hanging_queen) == DRAW,
+                                  "a legal capture of the last mating piece draws");
+    evaluator.push();
+    hanging_queen.do_move({h8, g7});
+    passed &= test_support::check(evaluator.evaluate_incremental(hanging_queen) == evaluator.evaluate(hanging_queen),
+                                  "NNUE refreshes after leaving a specialized endgame");
+    return passed;
+}
+
 bool test_random_cache_transitions() {
     const auto network = nnue::load();
     evaluator_t evaluator;
@@ -35,7 +107,7 @@ bool test_random_cache_transitions() {
         const auto side = position.side();
         const auto expected = network->evaluate(
             entries[side], entries[~side], position);
-        return test_support::check(evaluator.evaluate(position) == expected,
+        return test_support::check(evaluator.evaluate(position) == expected_evaluation(position, expected),
                                    "random-walk cached evaluation matches a full accumulator rebuild");
     };
 
@@ -68,8 +140,8 @@ bool test_random_cache_transitions() {
             if (!matches_full_refresh(position))
                 return false;
         }
-        if (!test_support::check(evaluator.evaluate(position) == test.score,
-                                 "undoing the random walk restores the exact Stockfish reference score"))
+        if (!test_support::check(evaluator.evaluate(position) == expected_evaluation(position, test.score),
+                                 "undoing the random walk restores the expected evaluation"))
             return false;
     }
     return true;
@@ -120,14 +192,14 @@ bool test_allocation_free_evaluation() {
             correct &= evaluator.evaluate_incremental(positions[i]) == king_scores[i];
         }
         for (size_t i = 0; i < nnue_reference::cases.size(); ++i) {
-            correct &= evaluator.evaluate(positions[king_positions + i]) == nnue_reference::cases[i].score;
+            const auto& position = positions[king_positions + i];
+            const auto expected = expected_evaluation(position, nnue_reference::cases[i].score);
+            correct &= evaluator.evaluate(position) == expected;
             evaluator.reset_stack();
-            correct &= evaluator.evaluate_incremental(positions[king_positions + i]) ==
-                nnue_reference::cases[i].score;
+            correct &= evaluator.evaluate_incremental(position) == expected;
             for (size_t ply = 1; ply < MAX_PLY; ++ply)
                 evaluator.push();
-            correct &= evaluator.evaluate_incremental(positions[king_positions + i]) ==
-                nnue_reference::cases[i].score;
+            correct &= evaluator.evaluate_incremental(position) == expected;
             for (size_t ply = 1; ply < MAX_PLY; ++ply)
                 evaluator.pop();
         }
@@ -151,8 +223,8 @@ bool test_incremental_stack() {
         }
         const auto side = position.side();
         return test_support::check(
-            evaluator.evaluate_incremental(position) == network->evaluate(
-                rebuilt[side], rebuilt[~side], position),
+            evaluator.evaluate_incremental(position) == expected_evaluation(position, network->evaluate(
+                rebuilt[side], rebuilt[~side], position)),
             "lazy search-stack evaluation matches a full rebuild");
     };
     const auto check_delta = [&](const position_t& before, const position_t& after) {
@@ -255,7 +327,7 @@ bool test_incremental_stack() {
 
 bool run_evaluator_tests() {
     evaluator_t evaluator{};
-    if (!test_incremental_stack())
+    if (!test_technical_endgames() || !test_incremental_stack())
         return false;
 
     position_t position{};
@@ -307,9 +379,10 @@ bool run_evaluator_tests() {
 
     for (const auto& test : nnue_reference::cases) {
         position.setup(test.fen);
-        passed &= test_support::check(evaluator.evaluate(position) == test.score,
+        const auto expected = expected_evaluation(position, test.score);
+        passed &= test_support::check(evaluator.evaluate(position) == expected,
                                       "accumulator cache matches Stockfish across positions and queen buckets");
-        passed &= test_support::check(evaluator.evaluate(position) == test.score,
+        passed &= test_support::check(evaluator.evaluate(position) == expected,
                                       "unchanged position leaves cached features unchanged");
     }
 

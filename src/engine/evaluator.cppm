@@ -17,6 +17,8 @@ import types.ply;
 
 export namespace chess {
 
+std::optional<score_t> evaluate_endgame(const position_t& position) noexcept;
+
 struct evaluator_t final {
     evaluator_t();
     score_t evaluate(const position_t& position) noexcept;
