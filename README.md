@@ -463,6 +463,11 @@ with the same sign at once, preserving the accumulator's original lane order.
 If both removal and addition counts are odd, the remaining rows are combined
 into one difference; otherwise the single remaining row is widened separately.
 The network file format and wrapping int16 accumulator arithmetic are unchanged.
+Threat weights for knight, bishop, rook, and queen attacks are grouped at load
+time by reflected geometry and colors. The evaluator emits physical row
+numbers during both refresh and incremental updates, so the SIMD kernel does
+not translate them. Canonical feature indices remain available for comparison
+with Stockfish. Pawn-threat, pawn-pair, and piece-square semantics are unchanged.
 
 Search uses a lazy, fixed-capacity accumulator stack. `push()` invalidates the
 child frame and `pop()` restores the parent; TT hits and other nodes that skip

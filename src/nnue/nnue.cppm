@@ -69,16 +69,29 @@ struct nnue_t final {
     size_t layer_stack(const position_t& position) const noexcept;
     void initialize(accumulator_t& accumulator) const noexcept;
     void initialize(entry_t& entry) const noexcept;
+    std::array<std::array<std::span<uint32_t>, 2>, 2> changed_rows(
+        const feature_state_t& before, const feature_state_t& after,
+        std::span<feature_buffer_t, 2> removed, std::span<feature_buffer_t, 2> added) const noexcept;
     std::array<std::array<std::span<uint32_t>, 2>, 2> changed_features(
         const feature_state_t& before, const feature_state_t& after,
         std::span<feature_buffer_t, 2> removed, std::span<feature_buffer_t, 2> added) const noexcept;
     void update(accumulator_t& entry, std::span<const uint32_t> removed,
                 std::span<const uint32_t> added) const noexcept;
+    void update_rows(accumulator_t& entry, std::span<const uint32_t> removed,
+                     std::span<const uint32_t> added) const noexcept;
     int16_t evaluate(const accumulator_t& us, const accumulator_t& them,
                      const position_t& position) const noexcept;
 
 private:
     explicit nnue_t(std::string_view filename);
+
+    template<bool Physical>
+    std::array<std::array<std::span<uint32_t>, 2>, 2> changed(
+        const feature_state_t& before, const feature_state_t& after,
+        std::span<feature_buffer_t, 2> removed, std::span<feature_buffer_t, 2> added) const noexcept;
+    template<bool Physical>
+    void update_impl(accumulator_t& entry, std::span<const uint32_t> removed,
+                     std::span<const uint32_t> added) const noexcept;
 
     struct feature_layer_t final {
         alignas(64) int16_t biases[L1];
@@ -102,5 +115,10 @@ private:
 };
 
 std::unique_ptr<nnue_t> load(std::string_view filename = NETWORK_PATH);
+
+std::array<std::span<uint32_t>, 2> active_rows(
+    const position_t& position, std::span<feature_buffer_t, 2> buffers) noexcept;
+std::span<uint32_t> active_rows(const position_t& position, side_t side,
+                                feature_buffer_t& buffer) noexcept;
 
 }

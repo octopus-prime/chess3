@@ -158,23 +158,23 @@ bool test_incremental_stack() {
     const auto check_delta = [&](const position_t& before, const position_t& after) {
         const nnue::feature_state_t old_state{before}, new_state{after};
         std::array<nnue::entry_t, 2> updated;
-        const auto old_features = nnue::active_features(before, buffers);
+        const auto old_rows = nnue::active_rows(before, buffers);
         for (const side_t side : {WHITE, BLACK}) {
             network->initialize(updated[side]);
-            network->update(updated[side], {}, old_features[side]);
+            network->update_rows(updated[side], {}, old_rows[side]);
         }
         std::array<nnue::feature_buffer_t, 2> removed, added;
-        const auto changes = network->changed_features(old_state, new_state, removed, added);
+        const auto changes = network->changed_rows(old_state, new_state, removed, added);
         for (const side_t side : {WHITE, BLACK}) {
             if (!nnue::compatible(old_state, new_state, side))
                 continue;
-            network->update(updated[side], changes[side][0], changes[side][1]);
+            network->update_rows(updated[side], changes[side][0], changes[side][1]);
             const auto features = nnue::active_features(after, buffers);
             network->initialize(rebuilt[side]);
             network->update(rebuilt[side], {}, features[side]);
             if (!test_support::check(
                     std::ranges::equal(updated[side].accumulation, rebuilt[side].accumulation),
-                    "incremental deltas reproduce all 1024 accumulator lanes exactly"))
+                    "physical row deltas match all 1024 lanes of a canonical rebuild"))
                 return false;
         }
         return true;

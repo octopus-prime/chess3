@@ -754,3 +754,97 @@ seed `20261229`, concurrency six), the candidate scored 29 wins, 26 losses,
 and 105 draws: 50.94%, or +6.52 ± 22.92 Elo. The counts were checked against
 the PGN. The interval includes zero; this is not a confirmed Elo gain.
 All 11 tests passed.
+
+## Follow-up: same-slot accumulator reuse (not pursued)
+
+To assess [Stockfish's same-slot reuse idea](https://github.com/official-stockfish/Stockfish/pull/7533),
+a temporary probe recorded the last position key for which each stack slot
+built its accumulators. It counted matching keys only when the evaluator
+was about to rebuild the slot, after the search's existing static-eval cache
+lookup. The probe did not reuse accumulators or change the search.
+
+On the first 36 default benchmark positions from Stockfish `081a29c1`,
+at depth 20 with Chess3 `eb45c69` on logical CPU 4, the evaluator built
+56,324,005 slots in 56,324,287 calls. Only 240 builds (0.00043%, about one
+in 235,000) matched the last key in the same slot. Scores, node counts,
+PVs and best moves matched the uninstrumented binary at every depth.
+This tests the proposed single-slot reuse on top of the existing eval
+cache, not reuse across slots. No cache was added.
+
+## Follow-up: dual-perspective incremental row traffic
+
+To assess [Stockfish's weight-row layout](https://github.com/official-stockfish/Stockfish/pull/7534),
+a temporary probe counted compatible perspectives for each accumulator frame
+build after the eval-cache lookup. It also counted the added and removed row
+references in incremental deltas, excluding refresh traffic. This used the
+same 36 positions, depth 20, baseline `eb45c69`, and logical CPU 4 as the
+same-slot probe. Scores, nodes, PVs and best moves again matched the
+uninstrumented baseline at every depth.
+
+| Incremental perspectives | Frame builds | Share |
+|---|---:|---:|
+| Neither (both refresh) | 1,199,337 | 2.13% |
+| One | 13,385,576 | 23.77% |
+| Both | 41,739,092 | 74.11% |
+
+Both perspectives had nonempty deltas in 40,210,944 frame builds (71.39%
+of all builds). In the median position, 67.79% of builds were compatible
+on both sides.
+
+| Incremental rows | One compatible perspective | Both compatible | Share in both-compatible builds |
+|---|---:|---:|---:|
+| Threats | 79,395,399 | 545,572,382 | 87.30% |
+| Pawn pairs | 19,068,135 | 162,768,720 | 89.51% |
+| Piece-square | 56,497,492 | 220,227,590 | 79.58% |
+
+Dual-compatible builds accounted for 87.80% of incremental threat and
+pawn-pair row references. This measures opportunity, not whether individual
+rows can be paired, how often adjacent rows would be reused, or hardware
+cache behavior. No row layout was changed.
+
+## Follow-up: threat-only weight row grouping (not retained)
+
+The prototype grouped threat rows for both perspectives and both file
+orientations at load time. The network file, external feature IDs, pawn-pair
+and piece-square row order, and SIMD kernel arithmetic were unchanged. A
+feature-ID-to-row table was used in prefetch and accumulator updates. The
+control used the same executable with that table set to the identity
+permutation, so the two layouts shared the same hot-path machine code.
+
+Strict Release A/B against `eb45c69` on logical CPU 4 used the same net,
+with eight rounds at depth 18 and four at depth 20. Scores, nodes, PVs and
+best moves matched in every comparison; all 11 tests passed for the
+prototype.
+
+| Comparison | Depth 18 NPS | Depth 20 NPS |
+|---|---:|---:|
+| Baseline to grouped rows (initial) | -1.25% | -2.92% |
+| Baseline to identity control | -3.92% | -4.47% |
+| Identity control to grouped rows (same binary) | +1.44% | +1.88% |
+| Baseline to grouped rows (controlled build) | -3.05% | -2.68% |
+
+Grouping helped relative to the identity control, but did not recover
+the cost of indirection. This did not test Stockfish's direct row-number
+calculation or shared delta emission. The original layout was restored.
+
+## Follow-up: direct threat row numbers (retained)
+
+The new layout groups the four rank/file reflections of a knight, bishop,
+rook, or queen threat for each target type and color combination. Rank
+reflection complements both colors. Pawn threats keep their per-attacker-color
+ordering, and pawn pairs and piece-square rows keep their original indices.
+The loader verifies that the threat permutation is bijective. Refresh and
+incremental evaluation emit physical row numbers directly, with no row
+translation in the search's SIMD kernel. Canonical feature IDs and network
+format are unchanged.
+
+The first direct implementation retained some redundant threat metadata work
+in the delta path. The retained revision validates the threat and computes its
+shared color/target offset once before the perspective loop. Strict Release A/B
+against `eb45c69` on logical CPU 4 used the same net, with eight rounds at
+depth 18 and four at depth 20. Scores, nodes, PVs and best moves matched.
+
+| Candidate | Depth 18 NPS | Depth 20 NPS |
+|---|---:|---:|
+| Initial direct row calculation | -0.91% / -0.04% | -0.87% / -0.39% |
+| Shared offset and validation | +1.79% / +0.55% | +1.86% / +2.48% |

@@ -183,12 +183,14 @@ bool run_nnue_tests() {
     std::array<bool, nnue::SLOTS> buckets{};
     std::array<bool, 3> psq_blocks{};
     std::array<nnue::feature_buffer_t, 2> buffers;
+    std::array<nnue::feature_buffer_t, 2> row_buffers;
     nnue::feature_buffer_t single_buffer;
     bool passed = true;
 
     const auto check_position = [&](const nnue_reference::case_t& test) {
         const position_t position{test.fen};
         const auto active = nnue::active_features(position, buffers);
+        const auto rows = nnue::active_rows(position, row_buffers);
         nnue::entry_t fresh[2];
         for (const side_t side : {WHITE, BLACK}) {
             auto& entry = fresh[side];
@@ -212,6 +214,13 @@ bool run_nnue_tests() {
                     features.back() < nnue::L0,
                 "active features are unique and within the network dimensions");
             network->update(entry, {}, features);
+            nnue::accumulator_t direct;
+            network->initialize(direct);
+            network->update_rows(direct, {}, rows[side]);
+            passed &= test_support::check(
+                std::ranges::equal(direct.accumulation, entry.accumulation) &&
+                    std::ranges::equal(nnue::active_rows(position, side, single_buffer), rows[side]),
+                "physical row enumeration preserves every canonical accumulator lane");
 
             removed.clear();
             added.clear();

@@ -54,17 +54,17 @@ score_t evaluator_t::evaluate_incremental(const position_t& position) noexcept {
         std::array<std::span<uint32_t>, 2> features;
         if (incremental[WHITE] != incremental[BLACK]) {
             const auto side = incremental[WHITE] ? BLACK : WHITE;
-            features[side] = nnue::active_features(position, side, _features[side]);
+            features[side] = nnue::active_rows(position, side, _features[side]);
         } else if (!incremental[WHITE])
-            features = nnue::active_features(position, _features);
+            features = nnue::active_rows(position, _features);
         std::array<std::array<std::span<uint32_t>, 2>, 2> changes;
         if (incremental[WHITE] || incremental[BLACK])
-            changes = _nnue->changed_features(*previous.state, state, _removed, _added);
+            changes = _nnue->changed_rows(*previous.state, state, _removed, _added);
         for (const side_t side : {WHITE, BLACK}) {
             auto& entry = current.entries[side];
             if (incremental[side]) {
                 std::ranges::copy(previous.entries[side].accumulation, entry.accumulation);
-                _nnue->update(entry, changes[side][0], changes[side][1]);
+                _nnue->update_rows(entry, changes[side][0], changes[side][1]);
             } else {
                 const auto& cached = refresh(position, side, features[side]);
                 std::ranges::copy(cached.accumulation, entry.accumulation);
@@ -76,7 +76,7 @@ score_t evaluator_t::evaluate_incremental(const position_t& position) noexcept {
 }
 
 score_t evaluator_t::evaluate(const position_t& position) noexcept {
-    const auto features = nnue::active_features(position, _features);
+    const auto features = nnue::active_rows(position, _features);
     const nnue::entry_t& t = refresh(position, position.side(), features[position.side()]);
     const nnue::entry_t& o = refresh(position, ~position.side(), features[~position.side()]);
     auto score = _nnue->evaluate(t, o, position);
@@ -104,7 +104,7 @@ const nnue::entry_t& evaluator_t::refresh(const position_t& position, const side
         removed_count += _membership[feature];
         _membership[feature] = 0;
     }
-    _nnue->update(entry, std::span{_removed[side]}.first(removed_count),
+    _nnue->update_rows(entry, std::span{_removed[side]}.first(removed_count),
                   std::span{_added[side]}.first(added_count));
     std::ranges::copy(features, entry.features.begin());
     entry.feature_count = features.size();

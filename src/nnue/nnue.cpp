@@ -75,6 +75,70 @@ struct threat_table_t {
 
 const threat_table_t threat_table;
 
+// Four reflected geometries share a group; rank reflection also swaps both colors.
+struct threat_rows_t {
+    uint16_t geometry[6][64][64]{};
+    std::array<uint16_t, THREAT_INPUTS> from_feature{};
+
+    threat_rows_t() noexcept {
+        for (uint32_t slot = 0; slot < attack_offsets[N]; ++slot) {
+            from_feature[slot] = slot;
+            from_feature[THREAT_INPUTS / 2 + slot] = attack_offsets[N] + slot;
+        }
+        for (const type_t type : {N, B, R, Q}) {
+            uint32_t base = 2 * attack_offsets[type];
+            for (square_t from = a1; from <= d4; ++from) {
+                if (from.file() >= e)
+                    continue;
+                for (const auto to : attacks(type, from, {}, WHITE)) {
+                    for (const uint8_t mirror : {0, 7})
+                        for (const auto side : {WHITE, BLACK}) {
+                            const auto flip = mirror ^ (56 * side);
+                            geometry[type][uint8_t(from) ^ flip][uint8_t(to) ^ flip] =
+                                base + side + 2 * (mirror != 0);
+                        }
+                    base += 8 * target_counts[type];
+                }
+            }
+            assert(base == 2 * (attack_offsets[type] + target_counts[type] * attack_counts[type]));
+
+            for (square_t from = a1; from <= h8; ++from) {
+                for (const auto to : attacks(type, from, {}, WHITE))
+                    for (uint32_t slot = 0; slot < target_counts[type]; ++slot)
+                        for (const auto color : {WHITE, BLACK}) {
+                            const auto canonical = attack_offsets[type] + 29904 * color +
+                                slot * attack_counts[type] + threat_table.index[type][from][to];
+                            const auto color_count = target_counts[type] / 2;
+                            const auto colors = (2 * color + slot / color_count) ^
+                                (3 * (uint8_t(from) >> 5));
+                            from_feature[canonical] = geometry[type][from][to] +
+                                16 * (slot % color_count) + 4 * colors;
+                        }
+            }
+        }
+    }
+};
+
+const threat_rows_t threat_rows;
+
+uint32_t threat_row_color(const square_t from, const piece_t attacker,
+                          const piece_t target) noexcept {
+    return 4 * ((2 * attacker.side() + target.side()) ^ (3 * (uint8_t(from) >> 5)));
+}
+
+uint32_t direct_threat_row(const square_t from, const piece_t attacker,
+                           const piece_t target, const int mapped, const int oriented_from,
+                           const int oriented_to, const side_t perspective) noexcept {
+    const auto type = attacker.type();
+    if (type == P) {
+        const auto slot = 4 * (attacker.side() != perspective) +
+            2 * (target.side() != perspective) + mapped;
+        return attack_counts[P] * slot + threat_table.index[P][oriented_from][oriented_to];
+    }
+    return threat_rows.geometry[type][oriented_from][oriented_to] + 16 * mapped +
+        threat_row_color(from, attacker, target);
+}
+
 struct threat_edge_t {
     uint32_t base[2] = {THREAT_INPUTS, THREAT_INPUTS};
     bool deduplicate = false;
@@ -235,7 +299,7 @@ uint32_t pair_index(const square_t king, const square_t from, const square_t to,
     return oriented_pair_index(orientation(king, perspective), from, to, color, paired_color, perspective);
 }
 
-template<size_t Perspectives>
+template<bool Physical, size_t Perspectives>
 static std::array<std::span<uint32_t>, 2> enumerate_features(
     const position_t& position, const std::array<side_t, Perspectives>& perspectives,
     const std::array<std::span<uint32_t>, 2>& buffers) noexcept {
@@ -302,12 +366,16 @@ static std::array<std::span<uint32_t>, 2> enumerate_features(
                 if (oriented_from[side] < oriented_to && type == target.type() &&
                     (piece.side() != target.side() || type != P))
                     continue;
-                const uint32_t target_block = target_counts[type] / 2 *
-                    (target.side() != side) + mapped;
-                const uint32_t index = attacker_bases[side] +
-                    target_block * attack_counts[type] +
-                    threat_table.index[type][oriented_from[side]][oriented_to];
-                buffers[side][counts[side]++] = index;
+                if constexpr (Physical) {
+                    buffers[side][counts[side]++] = direct_threat_row(
+                        from, piece, target, mapped, oriented_from[side], oriented_to, side);
+                } else {
+                    const uint32_t target_block = target_counts[type] / 2 *
+                        (target.side() != side) + mapped;
+                    buffers[side][counts[side]++] = attacker_bases[side] +
+                        target_block * attack_counts[type] +
+                        threat_table.index[type][oriented_from[side]][oriented_to];
+                }
             }
         }
     }
@@ -325,15 +393,28 @@ static std::array<std::span<uint32_t>, 2> enumerate_features(
 
 std::array<std::span<uint32_t>, 2> active_features(
     const position_t& position, const std::span<feature_buffer_t, 2> buffers) noexcept {
-    return enumerate_features(position, std::array<side_t, 2>{WHITE, BLACK},
-                              {buffers[WHITE], buffers[BLACK]});
+    return enumerate_features<false>(position, std::array<side_t, 2>{WHITE, BLACK},
+                                     {buffers[WHITE], buffers[BLACK]});
 }
 
 std::span<uint32_t> active_features(const position_t& position, const side_t side,
                                     feature_buffer_t& buffer) noexcept {
     std::array<std::span<uint32_t>, 2> buffers{};
     buffers[side] = buffer;
-    return enumerate_features(position, std::array{side}, buffers)[side];
+    return enumerate_features<false>(position, std::array{side}, buffers)[side];
+}
+
+std::array<std::span<uint32_t>, 2> active_rows(
+    const position_t& position, const std::span<feature_buffer_t, 2> buffers) noexcept {
+    return enumerate_features<true>(position, std::array<side_t, 2>{WHITE, BLACK},
+                                    {buffers[WHITE], buffers[BLACK]});
+}
+
+std::span<uint32_t> active_rows(const position_t& position, const side_t side,
+                                feature_buffer_t& buffer) noexcept {
+    std::array<std::span<uint32_t>, 2> buffers{};
+    buffers[side] = buffer;
+    return enumerate_features<true>(position, std::array{side}, buffers)[side];
 }
 
 feature_state_t::feature_state_t(const position_t& position) noexcept
@@ -625,6 +706,21 @@ std::array<std::array<std::span<uint32_t>, 2>, 2> nnue_t::changed_features(
     const feature_state_t& before, const feature_state_t& after,
     const std::span<feature_buffer_t, 2> removed,
     const std::span<feature_buffer_t, 2> added) const noexcept {
+    return changed<false>(before, after, removed, added);
+}
+
+std::array<std::array<std::span<uint32_t>, 2>, 2> nnue_t::changed_rows(
+    const feature_state_t& before, const feature_state_t& after,
+    const std::span<feature_buffer_t, 2> removed,
+    const std::span<feature_buffer_t, 2> added) const noexcept {
+    return changed<true>(before, after, removed, added);
+}
+
+template<bool Physical>
+std::array<std::array<std::span<uint32_t>, 2>, 2> nnue_t::changed(
+    const feature_state_t& before, const feature_state_t& after,
+    const std::span<feature_buffer_t, 2> removed,
+    const std::span<feature_buffer_t, 2> added) const noexcept {
     const bool incremental[] = {compatible(before, after, WHITE), compatible(before, after, BLACK)};
 #if defined(__AVX512VBMI__)
     static_assert(sizeof(piece_t) == 1 && sizeof(before.pieces) == 64);
@@ -641,7 +737,8 @@ std::array<std::array<std::span<uint32_t>, 2>, 2> nnue_t::changed_features(
     std::array<size_t, 2> removed_count{};
     std::array<size_t, 2> added_count{};
     const auto prefetch_row = [&](const uint32_t index) {
-        const auto* row = feature_layer.weights[index];
+        const auto* row = feature_layer.weights[
+            !Physical && index < THREAT_INPUTS ? threat_rows.from_feature[index] : index];
         for (size_t offset = 0; offset < 256; offset += 64)
             __builtin_prefetch(row + offset);
     };
@@ -672,15 +769,40 @@ std::array<std::array<std::span<uint32_t>, 2>, 2> nnue_t::changed_features(
                                    const piece_t attacker, const piece_t target,
                                    const std::span<feature_buffer_t, 2> buffers,
                                    std::array<size_t, 2>& counts) {
-        const auto edge = threat_edge(attacker, target);
-        if (edge.base[WHITE] == THREAT_INPUTS)
-            return;
-        for (const side_t side : {WHITE, BLACK}) {
-            if (!incremental[side])
-                continue;
-            const auto index = oriented_threat_index(edge, attacker.type(), from, to, flips[side], side);
-            if (index < THREAT_INPUTS)
-                append(buffers, counts, side, index);
+        if constexpr (Physical) {
+            const auto type = attacker.type();
+            const auto target_type = target.type();
+            if (type == NO_TYPE || type == K || target_type == NO_TYPE)
+                return;
+            const int mapped = target_map[type - 1][target_type - 1];
+            if (mapped < 0)
+                return;
+            const bool deduplicate = type == target_type &&
+                (attacker.side() != target.side() || type != P);
+            const auto offset = 16 * mapped + threat_row_color(from, attacker, target);
+            for (const side_t side : {WHITE, BLACK}) {
+                if (!incremental[side])
+                    continue;
+                const auto oriented_from = uint8_t(from) ^ flips[side];
+                const auto oriented_to = uint8_t(to) ^ flips[side];
+                if (deduplicate && oriented_from < oriented_to)
+                    continue;
+                const auto row = type == P
+                    ? direct_threat_row(from, attacker, target, mapped, oriented_from, oriented_to, side)
+                    : threat_rows.geometry[type][oriented_from][oriented_to] + offset;
+                append(buffers, counts, side, row);
+            }
+        } else {
+            const auto edge = threat_edge(attacker, target);
+            if (edge.base[WHITE] == THREAT_INPUTS)
+                return;
+            for (const side_t side : {WHITE, BLACK}) {
+                if (!incremental[side])
+                    continue;
+                const auto index = oriented_threat_index(edge, attacker.type(), from, to, flips[side], side);
+                if (index < THREAT_INPUTS)
+                    append(buffers, counts, side, index);
+            }
         }
     };
 #if defined(__AVX512VBMI__)
@@ -809,6 +931,19 @@ nnue_t::nnue_t(const std::string_view filename) {
         throw std::runtime_error{"unsupported NNUE feature transformer"};
     read_bytes(stream, feature_layer.biases, sizeof(feature_layer.biases));
     read_bytes(stream, feature_layer.weights, sizeof(feature_layer.weights));
+    auto destinations = std::make_unique<decltype(threat_rows.from_feature)>(threat_rows.from_feature);
+    std::array<bool, THREAT_INPUTS> seen{};
+    for (const auto row : *destinations) {
+        if (row >= THREAT_INPUTS || seen[row])
+            throw std::logic_error{"invalid NNUE threat row layout"};
+        seen[row] = true;
+    }
+    for (size_t index = 0; index < THREAT_INPUTS; ++index)
+        while ((*destinations)[index] != index) {
+            const auto other = (*destinations)[index];
+            std::ranges::swap_ranges(feature_layer.weights[index], feature_layer.weights[other]);
+            std::swap((*destinations)[index], (*destinations)[other]);
+        }
     // Lane-local byte unpacks must produce consecutive int16 accumulator lanes.
     const auto order = _mm512_setr_epi64(0, 4, 1, 5, 2, 6, 3, 7);
     for (auto& row : feature_layer.weights)
@@ -838,8 +973,23 @@ void nnue_t::initialize(entry_t& entry) const noexcept {
 
 void nnue_t::update(accumulator_t& entry, const std::span<const uint32_t> removed,
                     const std::span<const uint32_t> added) const noexcept {
+    update_impl<false>(entry, removed, added);
+}
+
+void nnue_t::update_rows(accumulator_t& entry, const std::span<const uint32_t> removed,
+                         const std::span<const uint32_t> added) const noexcept {
+    update_impl<true>(entry, removed, added);
+}
+
+template<bool Physical>
+void nnue_t::update_impl(accumulator_t& entry, const std::span<const uint32_t> removed,
+                         const std::span<const uint32_t> added) const noexcept {
     if (removed.empty() && added.empty())
         return;
+    const auto weight = [&](const uint32_t index) {
+        return feature_layer.weights[
+            !Physical && index < THREAT_INPUTS ? threat_rows.from_feature[index] : index];
+    };
     constexpr size_t registers = 16;
     const auto ones = _mm512_set1_epi8(1);
     const auto zero = _mm512_setzero_si512();
@@ -851,8 +1001,8 @@ void nnue_t::update(accumulator_t& entry, const std::span<const uint32_t> remove
             accumulation[i] = _mm512_load_si512(entry.accumulation + base + i * 32);
         const auto apply_pairs = [&]<bool Add>(const std::span<const uint32_t> features) {
             for (size_t index = 0; index + 1 < features.size(); index += 2) {
-                const auto* first = feature_layer.weights[features[index]] + base;
-                const auto* second = feature_layer.weights[features[index + 1]] + base;
+                const auto* first = weight(features[index]) + base;
+                const auto* second = weight(features[index + 1]) + base;
                 for (size_t i = 0; i < registers; i += 2) {
                     const auto a = _mm512_load_si512(first + i * 32);
                     const auto b = _mm512_load_si512(second + i * 32);
@@ -873,8 +1023,8 @@ void nnue_t::update(accumulator_t& entry, const std::span<const uint32_t> remove
         const bool odd_removed = removed.size() % 2;
         const bool odd_added = added.size() % 2;
         if (odd_removed && odd_added) {
-            const auto* remove = feature_layer.weights[removed.back()] + base;
-            const auto* add = feature_layer.weights[added.back()] + base;
+            const auto* remove = weight(removed.back()) + base;
+            const auto* add = weight(added.back()) + base;
             // Unsigned byte biases cancel in the (+1, -1) dot product.
             for (size_t i = 0; i < registers; i += 2) {
                 const auto a = _mm512_xor_si512(_mm512_load_si512(add + i * 32), bias);
@@ -885,7 +1035,7 @@ void nnue_t::update(accumulator_t& entry, const std::span<const uint32_t> remove
                     _mm512_maddubs_epi16(_mm512_unpackhi_epi8(a, b), signs));
             }
         } else if (odd_removed || odd_added) {
-            const auto* row = feature_layer.weights[odd_added ? added.back() : removed.back()] + base;
+            const auto* row = weight(odd_added ? added.back() : removed.back()) + base;
             for (size_t i = 0; i < registers; i += 2) {
                 const auto weight = _mm512_load_si512(row + i * 32);
                 const auto low = _mm512_srai_epi16(_mm512_unpacklo_epi8(zero, weight), 8);
