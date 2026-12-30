@@ -272,6 +272,13 @@ including the existing UCI clearing after each search.
 greater selective depth. Nominal depth is not a guarantee that every line is
 searched that deeply; quiet sacrifices and zugzwang remain potential weaknesses.
 
+- Internal iterative reduction lowers the depth by one at nodes below the root
+  with depth four or more and no TT move.
+- Reverse futility, null-move and quiet futility pruning use a pruning estimate:
+  the static evaluation, replaced by a non-decisive TT score if it is exact, a
+  lower bound above it, or an upper bound below it. History bonuses keep using
+  the static evaluation. Below, "static evaluation" in pruning rules means this
+  estimate.
 - Reverse futility pruning applies at Non-PV nodes through depth seven, outside
   check and decisive beta windows, with a `125 * depth` margin. When the score
   clears the margin, the generator stops at the first legal move instead of
@@ -622,11 +629,12 @@ movetime subtracts this reserve once. Clock searches reserve `Move Overhead`
 for **each** of the `movestogo` moves (default 25), not just the current move.
 For example, `40/1` with 20 ms overhead reserves 800 ms for communication and
 scheduling across the period, initially leaving a 5 ms soft search budget.
-If the reserve consumes the remaining clock, the engine returns a legal fallback.
 Clock searches use a soft budget of remaining
 usable time divided by `movestogo` (default 25), plus 75% of the increment, capped
 by usable time. The hard budget is at most three times the soft budget and never
-exceeds usable time. Soft limits stop between iterations; hard limits are polled
+exceeds usable time. Both budgets are at least 5 ms or half the remaining clock,
+whichever is smaller, so the engine still searches when the reserve consumes the
+clock. Soft limits stop between iterations; hard limits are polled
 every 128 nodes. Stop requests and node limits are checked at every node.
 Deadlines start when the UCI command loop receives `go`, before joining the
 previous worker or starting the next one. An already expired search returns a

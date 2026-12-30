@@ -206,7 +206,8 @@ score_t engine_t::search(ply_t depth, ply_t height, score_t alpha, score_t beta)
     }
 
     move_t best_move{};
-    if (const auto entry = _transposition.get(_position.hash(), height)) {
+    const auto entry = _transposition.get(_position.hash(), height);
+    if (entry) {
         best_move = entry->move;
         if (entry->depth >= depth) {
             if (entry->flag == EXACT)
@@ -218,17 +219,32 @@ score_t engine_t::search(ply_t depth, ply_t height, score_t alpha, score_t beta)
     }
     const score_t original_alpha = alpha;
 
+    // Internal iterative reduction: without a TT move, ordering is poor.
+    if (height > 0 && depth >= 4 && best_move == move_t{})
+        --depth;
+
+    // A TT bound pointing beyond the static evaluation is the better estimate.
+    const auto refine = [&](const score_t value) noexcept {
+        if (entry && !entry->score.decisive() &&
+            (entry->flag == EXACT ||
+             (entry->flag == LOWER ? entry->score > value : entry->score < value)))
+            return entry->score;
+        return value;
+    };
+
     const bool can_reverse_futility = !PV && !in_check && depth <= 7 && !beta.decisive();
     score_t static_eval{DRAW};
+    score_t eval{DRAW};
     if (can_reverse_futility) {
         static_eval = evaluate();
-        if (static_eval - 125 * depth >= beta) {
+        eval = refine(static_eval);
+        if (eval - 125 * depth >= beta) {
             if (!_position.has_legal_move())
                 return DRAW;
 #ifdef CHESS_MOVEGEN_STATS
             ++_movegen_stats.reverse_futility;
 #endif
-            return static_eval;
+            return eval;
         }
     }
 
@@ -242,17 +258,19 @@ score_t engine_t::search(ply_t depth, ply_t height, score_t alpha, score_t beta)
     if (moves.empty())
         return in_check ? score_e(MIN + height) : DRAW;
 
-    if (!in_check && !can_reverse_futility)
+    if (!in_check && !can_reverse_futility) {
         static_eval = evaluate();
+        eval = refine(static_eval);
+    }
 
     // Null Move Pruning
     {
-        if (!PV && depth >= 3 && !in_check && !beta.decisive() && _position.last_move() != move_t{} && !(_position.by(_position.side()) & ~_position.by(_position.side(), P, K)).empty() && moves.size() > 8 && static_eval >= beta) {
+        if (!PV && depth >= 3 && !in_check && !beta.decisive() && _position.last_move() != move_t{} && !(_position.by(_position.side()) & ~_position.by(_position.side(), P, K)).empty() && moves.size() > 8 && eval >= beta) {
 #ifdef CHESS_MOVEGEN_STATS
             ++_movegen_stats.null_attempts;
 #endif
             const int R = std::min(int{depth} - 1, 2 + depth / 3 +
-                std::min((int(static_eval) - int(beta)) / 200, 3));
+                std::min((int(eval) - int(beta)) / 200, 3));
             _position.do_null_move();
             _evaluator.push();
             const score_t score = -search<false>(depth - 1 - R, height + 1, score_e(-beta), score_e(-beta + 1));
@@ -291,7 +309,7 @@ score_t engine_t::search(ply_t depth, ply_t height, score_t alpha, score_t beta)
             !alpha.decisive() && !advanced_pawn && move != killers[0] && move != killers[1];
         if (prune && !is_tactical && depth <= 5 &&
             (quiet_count > 3 + depth * depth ||
-             (depth <= 3 && static_eval + 100 + 250 * depth <= alpha)) &&
+             (depth <= 3 && eval + 100 + 250 * depth <= alpha)) &&
             !_position.check(move))
             continue;
         if (prune && is_tactical && depth <= 4 && move.promotion() == NO_TYPE &&

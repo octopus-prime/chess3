@@ -24,8 +24,10 @@ constexpr clock_budget_t clock_budget(const int64_t remaining, const int64_t inc
     const auto reserve = std::min(remaining, std::min(moves, remaining) * overhead);
     const auto available = remaining - reserve;
     const auto soft = std::min(available, available / moves + increment * 3 / 4);
-    return {std::chrono::milliseconds{soft},
-            std::chrono::milliseconds{std::min(available, soft * 3)}};
+    // Never move without searching while there is time left on the clock.
+    const auto floor = std::min(remaining / 2, int64_t{5});
+    return {std::chrono::milliseconds{std::max(floor, soft)},
+            std::chrono::milliseconds{std::max(floor, std::min(available, soft * 3))}};
 }
 
 struct uci_t final {
