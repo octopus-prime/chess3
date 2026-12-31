@@ -238,7 +238,7 @@ score_t engine_t::search(ply_t depth, ply_t height, score_t alpha, score_t beta)
     if (can_reverse_futility) {
         static_eval = evaluate();
         eval = refine(static_eval);
-        if (eval - 125 * depth >= beta) {
+        if (eval - 100 * depth >= beta) {
             if (!_position.has_legal_move())
                 return DRAW;
 #ifdef CHESS_MOVEGEN_STATS
@@ -309,7 +309,7 @@ score_t engine_t::search(ply_t depth, ply_t height, score_t alpha, score_t beta)
             !alpha.decisive() && !advanced_pawn && move != killers[0] && move != killers[1];
         if (prune && !is_tactical && depth <= 5 &&
             (quiet_count > 3 + depth * depth ||
-             (depth <= 3 && eval + 100 + 250 * depth <= alpha)) &&
+             (depth <= 3 && eval + 100 + 200 * depth <= alpha)) &&
             !_position.check(move))
             continue;
         if (prune && is_tactical && depth <= 4 && move.promotion() == NO_TYPE &&
@@ -330,7 +330,7 @@ score_t engine_t::search(ply_t depth, ply_t height, score_t alpha, score_t beta)
                 reduction = int(0.75f + std::log(float(depth)) * std::log(float(move_count)) / 2.25f);
                 reduction += !PV;
                 const int history_score = _history.score(_position.at(move.to()), move.to(), continuation);
-                reduction -= history_score / 8192;
+                reduction -= history_score / 4096;
                 reduction = std::clamp(reduction, 1, int{depth} - 2);
             }
             score = -search<false>(depth - 1 - reduction, height + 1, score_e(-alpha - 1), -alpha);
