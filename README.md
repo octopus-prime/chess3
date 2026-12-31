@@ -429,17 +429,17 @@ The option is off by default; measure throughput with a non-instrumented build.
 ## NNUE network
 
 The evaluator uses the unmodified Stockfish network
-[`nn-36f9fbc7c134.nnue`](https://data.stockfishchess.org/nn/nn-36f9fbc7c134.nnue),
-the SFNNv20 network introduced by [Stockfish PR #7515](https://github.com/official-stockfish/Stockfish/pull/7515).
-Its SHA-256 is `36f9fbc7c134e5ab557ab187d80c688d64079380a2994bc875cd9733206df261`.
+[`nn-68c2eb0df1cd.nnue`](https://data.stockfishchess.org/nn/nn-68c2eb0df1cd.nnue),
+the SFNNv20 network introduced by [Stockfish PR #7552](https://github.com/official-stockfish/Stockfish/pull/7552).
+Its SHA-256 is `68c2eb0df1cdb6bf15a51d3515c914965d0f4428402c6ff76e4914843eb629c8`.
 The implementation follows Stockfish's GPLv3 NNUE architecture while retaining
 this project's independent incremental search-stack and refresh-cache design.
 
 Before running `chess3` or Engine/NNUE tests, download
-[`nn-36f9fbc7c134.nnue`](https://data.stockfishchess.org/nn/nn-36f9fbc7c134.nnue)
+[`nn-68c2eb0df1cd.nnue`](https://data.stockfishchess.org/nn/nn-68c2eb0df1cd.nnue)
 and place it in the repository root, keeping its original filename.
 No extraction, renaming, or conversion is needed. The loader opens
-`../nn-36f9fbc7c134.nnue`, so run these executables from `build/`; CTest uses that directory.
+`../nn-68c2eb0df1cd.nnue`, so run these executables from `build/`; CTest uses that directory.
 It reads the standard little-endian SFNNv20 `.nnue` format directly and checks
 version, architecture/section hashes, stack-table dimensions and fallback
 consistency, truncation, and trailing data. SFNNv19 and earlier network formats
@@ -567,7 +567,7 @@ It preserves the move-walk fixtures and generates synthetic board configurations
 covering every stored stack, including fallbacks. These routing-only fixtures
 may describe unreachable game states and are not used for move-generation tests.
 
-The depth-nine search regression baselines for the current engine are `c2c4`, `e2a6`,
+The depth-nine search regression baselines for the current engine are `d2d4`, `e2a6`,
 `c3d5`, and `b4f4` for the four selective-search positions; node budgets are unchanged.
 
 ## Build and run
