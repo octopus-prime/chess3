@@ -189,7 +189,7 @@ score_t engine_t::search(ply_t depth, ply_t height, score_t alpha, score_t beta)
 
     const bool in_check = _position.check();
 
-    if (_position.threefold_repetition() || _position.fifty_move_rule() || _position.insufficient_material()) {
+    if (_position.repetition_draw(height) || _position.fifty_move_rule() || _position.insufficient_material()) {
         if (in_check) {
             std::array<move_t, 256> buffer;
             if (_position.generate_all_moves(buffer).empty())
@@ -396,7 +396,7 @@ score_t engine_t::qsearch(ply_t height, score_t alpha, score_t beta) noexcept {
     if (height == MAX_PLY - 1)
         return evaluate();
 
-    if (_position.threefold_repetition() || _position.fifty_move_rule() || _position.insufficient_material()) {
+    if (_position.repetition_draw(height) || _position.fifty_move_rule() || _position.insufficient_material()) {
         if (in_check) {
             std::array<move_t, 256> buffer;
             if (_position.generate_all_moves(buffer).empty())

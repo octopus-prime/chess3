@@ -67,6 +67,8 @@ struct position_t final {
   constexpr int mvv_lva(const move_t move) const noexcept;
   constexpr score_t see(const move_t move) const noexcept;
   constexpr bool threefold_repetition() const noexcept;
+  // Threefold, or a single repetition of a position less than `height` plies ago.
+  constexpr bool repetition_draw(const int height) const noexcept;
   constexpr bool fifty_move_rule() const noexcept;
   constexpr bool insufficient_material() const noexcept;
   constexpr uint8_t repetition() const noexcept;
