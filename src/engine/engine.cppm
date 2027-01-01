@@ -1,5 +1,6 @@
 module;
 
+#include <algorithm>
 #include <cstddef>
 #include <span>
 #include <string_view>
@@ -21,6 +22,14 @@ import engine.history;
 import engine.evaluator;
 
 export namespace chess {
+
+// Factor for the soft limit: less time while the best move stays the same,
+// more after it changed or the score fell since the previous iteration.
+constexpr double soft_limit_scale(const int stable_iterations, const int score_drop) noexcept {
+    const double stability = 1.4 - 0.1 * std::min(stable_iterations, 8);
+    const double falling = 1.0 + std::clamp(score_drop, 0, 100) / 200.0;
+    return stability * falling;
+}
 
 struct engine_t final {
     explicit engine_t(const std::string_view fen) noexcept;

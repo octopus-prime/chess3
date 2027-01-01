@@ -656,6 +656,10 @@ bool test_selective_search() {
 bool test_search_timeout() {
     using namespace chess;
     using namespace std::chrono;
+    static_assert(soft_limit_scale(8, 0) < 1.0 && soft_limit_scale(0, 0) > 1.0);
+    static_assert(soft_limit_scale(3, 50) > soft_limit_scale(3, 0));
+    static_assert(soft_limit_scale(100, -500) == soft_limit_scale(8, 0));
+    static_assert(soft_limit_scale(0, 5000) == soft_limit_scale(0, 100));
     constexpr std::string_view fen{"rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"};
     engine_t search{fen};
     const auto start = steady_clock::now();

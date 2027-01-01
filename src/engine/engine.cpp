@@ -118,12 +118,17 @@ score_t engine_t::run(const ply_t max_depth, const std::chrono::steady_clock::du
         if (!initial.ignore())
             score = initial;
     }
+    // Only clock searches have a soft limit below the hard one; movetime stays exact.
+    const bool adaptive = soft_limit < duration;
+    double scale = 1.0;
+    int stable_iterations = 0;
     for (unsigned depth = 1; depth <= max_depth; ++depth) {
-        if (interrupted() || steady_clock::now() >= start + soft_limit)
+        if (interrupted() || steady_clock::now() >= start + duration_cast<steady_clock::duration>(soft_limit * scale))
             break;
         const score_t next = asearch(score, static_cast<ply_t>(depth));
         if (next.ignore())
             break;
+        const int score_drop = score.decisive() || next.decisive() ? 0 : int(score) - int(next);
         score = next;
         const auto end = steady_clock::now();
         const auto ns = std::max(duration_cast<nanoseconds>(end - start).count(), int64_t{1});
@@ -135,6 +140,10 @@ score_t engine_t::run(const ply_t max_depth, const std::chrono::steady_clock::du
             depth, 0, score, nodes, size_t(1e9 * nodes / ns), full, ms, pv);
         std::fwrite(output, sizeof(char), size_t(out - output), stdout);
         std::fflush(stdout);
+        stable_iterations = !pv.empty() && pv.front() == best_move ? stable_iterations + 1 : 0;
+        // Shallow iterations change too often to be a useful signal.
+        if (adaptive && depth >= 6)
+            scale = soft_limit_scale(stable_iterations, score_drop);
         if (!pv.empty())
             best_move = pv.front();
     }

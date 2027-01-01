@@ -634,7 +634,10 @@ usable time divided by `movestogo` (default 25), plus 75% of the increment, capp
 by usable time. The hard budget is at most three times the soft budget and never
 exceeds usable time. Both budgets are at least 5 ms or half the remaining clock,
 whichever is smaller, so the engine still searches when the reserve consumes the
-clock. Soft limits stop between iterations; hard limits are polled
+clock. From depth six, clock searches scale the soft budget between iterations:
+from 1.4 after a best-move change down to 0.6 after eight unchanged iterations,
+and up to 1.5 times that when the score fell by up to 100. Movetime is not
+scaled. Soft limits stop between iterations; hard limits are polled
 every 128 nodes. Stop requests and node limits are checked at every node.
 Deadlines start when the UCI command loop receives `go`, before joining the
 previous worker or starting the next one. An already expired search returns a
