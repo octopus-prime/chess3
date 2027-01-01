@@ -18,8 +18,8 @@ Continuation History). Das größte Potenzial sehe ich nicht in neuen Pruning-Tr
 ### 1.1 Züge ohne Suche bei knapper Uhr (kritisch, inzwischen behoben)
 
 Die folgende Beschreibung gilt für den Stand vor dem Fix. Jetzt gibt es ein Mindestbudget
-von 5 ms (höchstens die halbe Restzeit). Offen: Bei knapper Uhr bleibt ein großes Inkrement
-ungenutzt, weil die Reserve von 500 ms unverändert ist.
+von 5 ms (höchstens die halbe Restzeit), und ein Inkrement senkt die Reserve (ab 20 ms
+Inkrement 100 ms statt 500 ms). Ohne Inkrement bleibt die volle Reserve.
 
 [`clock_budget`](../src/engine/uci.cppm) reserviert `Move Overhead` für jeden der angenommenen
 25 Züge, mit den Defaults also 500 ms. Liegt die Restzeit darunter, ist das Budget 0, auch bei

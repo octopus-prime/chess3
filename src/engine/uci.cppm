@@ -20,8 +20,12 @@ struct clock_budget_t {
 
 constexpr clock_budget_t clock_budget(const int64_t remaining, const int64_t increment,
                                       const int64_t moves, const int overhead) noexcept {
+    // Keep a margin for a few moves. Later moves only need the overhead their increment does not cover.
     // Bound before multiplying: UCI permits an arbitrarily large movestogo.
-    const auto reserve = std::min(remaining, std::min(moves, remaining) * overhead);
+    const auto planned = std::min(moves, remaining);
+    const auto near = std::min(planned, int64_t{5});
+    const auto uncovered = std::max(int64_t{0}, overhead - increment);
+    const auto reserve = std::min(remaining, near * overhead + (planned - near) * uncovered);
     const auto available = remaining - reserve;
     const auto soft = std::min(available, available / moves + increment * 3 / 4);
     // Never move without searching while there is time left on the clock.

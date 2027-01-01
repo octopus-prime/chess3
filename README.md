@@ -626,9 +626,11 @@ and Chess960 are not implemented; this engine uses one search thread and a fixed
 
 `Move Overhead` is a UCI spin option (default 20 ms, range 0–5000 ms). Fixed
 movetime subtracts this reserve once. Clock searches reserve `Move Overhead`
-for **each** of the `movestogo` moves (default 25), not just the current move.
-For example, `40/1` with 20 ms overhead reserves 800 ms for communication and
-scheduling across the period, initially leaving a 5 ms soft search budget.
+for each of the next `movestogo` moves (default 25), up to five. For every later
+move they reserve only the part of the overhead that the increment does not cover.
+For example, `40/1` without increment and with 20 ms overhead reserves 800 ms
+across the period, initially leaving a 5 ms soft search budget; with an increment
+of at least 20 ms the reserve is 100 ms.
 Clock searches use a soft budget of remaining
 usable time divided by `movestogo` (default 25), plus 75% of the increment, capped
 by usable time. The hard budget is at most three times the soft budget and never

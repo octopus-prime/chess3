@@ -21,11 +21,13 @@ constexpr bool test_clock_budget() {
     const auto no_reserve = chess::clock_budget(1000, 0, 40, 0);
     const auto low_clock = chess::clock_budget(500, 2000, 25, 20);
     const auto flagging = chess::clock_budget(1, 0, 25, 20);
+    const auto small_increment = chess::clock_budget(1000, 10, 25, 20);
     return initial.soft == 5ms && initial.hard == 15ms &&
+        small_increment.soft == 35ms && small_increment.hard == 105ms &&
         late.soft == 5ms && late.hard == 5ms &&
         last.soft == 80ms && last.hard == 80ms &&
-        increment.soft == 95ms && increment.hard == 285ms &&
-        low_clock.soft == 5ms && low_clock.hard == 5ms &&
+        increment.soft == 111ms && increment.hard == 333ms &&
+        low_clock.soft == 400ms && low_clock.hard == 400ms &&
         flagging.soft == 0ms && flagging.hard == 0ms &&
         huge.soft == 5ms && huge.hard == 5ms &&
         no_reserve.soft == 25ms && no_reserve.hard == 75ms;
@@ -58,7 +60,7 @@ bool run_uci_tests() {
     };
     uci(commands);
     bool passed = test_support::check(test_clock_budget(),
-                                      "clock budgets reserve overhead for every remaining move and always allow a search");
+                                      "clock budgets reserve overhead not covered by increment and always allow a search");
     passed &= test_support::check(commands.eof(), "UCI returns at end of input");
 
     std::istringstream empty;
