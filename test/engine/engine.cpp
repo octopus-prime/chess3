@@ -620,7 +620,7 @@ bool test_selective_search() {
     };
     constexpr std::array cases{
         case_t{"rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
-               {c2, c4}, 200000},
+               {d2, d4}, 200000},
         case_t{"r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1",
                {e2, a6}, 400000},
         case_t{"r1b2rk1/2q1b1pp/p2ppn2/1p6/3QP3/1BN1B3/PPP3PP/R4RK1 w - - 0 1",
@@ -656,6 +656,10 @@ bool test_selective_search() {
 bool test_search_timeout() {
     using namespace chess;
     using namespace std::chrono;
+    static_assert(soft_limit_scale(8, 0) < 1.0 && soft_limit_scale(0, 0) > 1.0);
+    static_assert(soft_limit_scale(3, 50) > soft_limit_scale(3, 0));
+    static_assert(soft_limit_scale(100, -500) == soft_limit_scale(8, 0));
+    static_assert(soft_limit_scale(0, 5000) == soft_limit_scale(0, 100));
     constexpr std::string_view fen{"rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"};
     engine_t search{fen};
     const auto start = steady_clock::now();

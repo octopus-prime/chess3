@@ -97,6 +97,19 @@ constexpr bool position_t::threefold_repetition() const noexcept {
     return _repetition >= 3;
 }
 
+constexpr bool position_t::repetition_draw(const int height) const noexcept {
+    if (_repetition != 2)
+        return _repetition > 2;
+
+    // The earlier occurrence must be below the search root, not the root or game history.
+    const std::span<const state_t> states = _stack.data();
+    const int size = static_cast<int>(states.size());
+    for (int distance = 2; distance < height && distance <= size; distance += 2)
+        if (states[size - distance].hash == _hash)
+            return true;
+    return false;
+}
+
 constexpr uint8_t position_t::repetition() const noexcept {
     return _repetition;
 }

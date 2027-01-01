@@ -858,7 +858,14 @@ bool test_threefold_repetition() {
         repeated.do_move(cycle[ply % cycle.size()]);
         passed &= test_support::check(repeated.threefold_repetition() == (ply == 7),
                                       "threefold starts at third occurrence, not second");
+        if (ply == 3) {
+            passed &= test_support::check(repeated.repetition_draw(5),
+                                          "one repetition below the root is a draw");
+            passed &= test_support::check(!repeated.repetition_draw(4),
+                                          "repeating the root or game history once is no draw");
+        }
     }
+    passed &= test_support::check(repeated.repetition_draw(0), "threefold is a draw at any height");
     repeated.do_move({e2, e4});
     passed &= test_support::check(!repeated.threefold_repetition(), "pawn move ends repetition sequence");
     repeated.undo_move({e2, e4});

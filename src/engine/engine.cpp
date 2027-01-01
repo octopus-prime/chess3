@@ -118,12 +118,17 @@ score_t engine_t::run(const ply_t max_depth, const std::chrono::steady_clock::du
         if (!initial.ignore())
             score = initial;
     }
+    // Only clock searches have a soft limit below the hard one; movetime stays exact.
+    const bool adaptive = soft_limit < duration;
+    double scale = 1.0;
+    int stable_iterations = 0;
     for (unsigned depth = 1; depth <= max_depth; ++depth) {
-        if (interrupted() || steady_clock::now() >= start + soft_limit)
+        if (interrupted() || steady_clock::now() >= start + duration_cast<steady_clock::duration>(soft_limit * scale))
             break;
         const score_t next = asearch(score, static_cast<ply_t>(depth));
         if (next.ignore())
             break;
+        const int score_drop = score.decisive() || next.decisive() ? 0 : int(score) - int(next);
         score = next;
         const auto end = steady_clock::now();
         const auto ns = std::max(duration_cast<nanoseconds>(end - start).count(), int64_t{1});
@@ -135,6 +140,10 @@ score_t engine_t::run(const ply_t max_depth, const std::chrono::steady_clock::du
             depth, 0, score, nodes, size_t(1e9 * nodes / ns), full, ms, pv);
         std::fwrite(output, sizeof(char), size_t(out - output), stdout);
         std::fflush(stdout);
+        stable_iterations = !pv.empty() && pv.front() == best_move ? stable_iterations + 1 : 0;
+        // Shallow iterations change too often to be a useful signal.
+        if (adaptive && depth >= 6)
+            scale = soft_limit_scale(stable_iterations, score_drop);
         if (!pv.empty())
             best_move = pv.front();
     }
@@ -189,7 +198,7 @@ score_t engine_t::search(ply_t depth, ply_t height, score_t alpha, score_t beta)
 
     const bool in_check = _position.check();
 
-    if (_position.threefold_repetition() || _position.fifty_move_rule() || _position.insufficient_material()) {
+    if (_position.repetition_draw(height) || _position.fifty_move_rule() || _position.insufficient_material()) {
         if (in_check) {
             std::array<move_t, 256> buffer;
             if (_position.generate_all_moves(buffer).empty())
@@ -206,7 +215,8 @@ score_t engine_t::search(ply_t depth, ply_t height, score_t alpha, score_t beta)
     }
 
     move_t best_move{};
-    if (const auto entry = _transposition.get(_position.hash(), height)) {
+    const auto entry = _transposition.get(_position.hash(), height);
+    if (entry) {
         best_move = entry->move;
         if (entry->depth >= depth) {
             if (entry->flag == EXACT)
@@ -218,17 +228,32 @@ score_t engine_t::search(ply_t depth, ply_t height, score_t alpha, score_t beta)
     }
     const score_t original_alpha = alpha;
 
+    // Internal iterative reduction: without a TT move, ordering is poor.
+    if (height > 0 && depth >= 4 && best_move == move_t{})
+        --depth;
+
+    // A TT bound pointing beyond the static evaluation is the better estimate.
+    const auto refine = [&](const score_t value) noexcept {
+        if (entry && !entry->score.decisive() &&
+            (entry->flag == EXACT ||
+             (entry->flag == LOWER ? entry->score > value : entry->score < value)))
+            return entry->score;
+        return value;
+    };
+
     const bool can_reverse_futility = !PV && !in_check && depth <= 7 && !beta.decisive();
     score_t static_eval{DRAW};
+    score_t eval{DRAW};
     if (can_reverse_futility) {
         static_eval = evaluate();
-        if (static_eval - 125 * depth >= beta) {
+        eval = refine(static_eval);
+        if (eval - 100 * depth >= beta) {
             if (!_position.has_legal_move())
                 return DRAW;
 #ifdef CHESS_MOVEGEN_STATS
             ++_movegen_stats.reverse_futility;
 #endif
-            return static_eval;
+            return eval;
         }
     }
 
@@ -242,17 +267,19 @@ score_t engine_t::search(ply_t depth, ply_t height, score_t alpha, score_t beta)
     if (moves.empty())
         return in_check ? score_e(MIN + height) : DRAW;
 
-    if (!in_check && !can_reverse_futility)
+    if (!in_check && !can_reverse_futility) {
         static_eval = evaluate();
+        eval = refine(static_eval);
+    }
 
     // Null Move Pruning
     {
-        if (!PV && depth >= 3 && !in_check && !beta.decisive() && _position.last_move() != move_t{} && !(_position.by(_position.side()) & ~_position.by(_position.side(), P, K)).empty() && moves.size() > 8 && static_eval >= beta) {
+        if (!PV && depth >= 3 && !in_check && !beta.decisive() && _position.last_move() != move_t{} && !(_position.by(_position.side()) & ~_position.by(_position.side(), P, K)).empty() && moves.size() > 8 && eval >= beta) {
 #ifdef CHESS_MOVEGEN_STATS
             ++_movegen_stats.null_attempts;
 #endif
             const int R = std::min(int{depth} - 1, 2 + depth / 3 +
-                std::min((int(static_eval) - int(beta)) / 200, 3));
+                std::min((int(eval) - int(beta)) / 200, 3));
             _position.do_null_move();
             _evaluator.push();
             const score_t score = -search<false>(depth - 1 - R, height + 1, score_e(-beta), score_e(-beta + 1));
@@ -291,7 +318,7 @@ score_t engine_t::search(ply_t depth, ply_t height, score_t alpha, score_t beta)
             !alpha.decisive() && !advanced_pawn && move != killers[0] && move != killers[1];
         if (prune && !is_tactical && depth <= 5 &&
             (quiet_count > 3 + depth * depth ||
-             (depth <= 3 && static_eval + 100 + 250 * depth <= alpha)) &&
+             (depth <= 3 && eval + 100 + 200 * depth <= alpha)) &&
             !_position.check(move))
             continue;
         if (prune && is_tactical && depth <= 4 && move.promotion() == NO_TYPE &&
@@ -312,7 +339,7 @@ score_t engine_t::search(ply_t depth, ply_t height, score_t alpha, score_t beta)
                 reduction = int(0.75f + std::log(float(depth)) * std::log(float(move_count)) / 2.25f);
                 reduction += !PV;
                 const int history_score = _history.score(_position.at(move.to()), move.to(), continuation);
-                reduction -= history_score / 8192;
+                reduction -= history_score / 4096;
                 reduction = std::clamp(reduction, 1, int{depth} - 2);
             }
             score = -search<false>(depth - 1 - reduction, height + 1, score_e(-alpha - 1), -alpha);
@@ -378,7 +405,7 @@ score_t engine_t::qsearch(ply_t height, score_t alpha, score_t beta) noexcept {
     if (height == MAX_PLY - 1)
         return evaluate();
 
-    if (_position.threefold_repetition() || _position.fifty_move_rule() || _position.insufficient_material()) {
+    if (_position.repetition_draw(height) || _position.fifty_move_rule() || _position.insufficient_material()) {
         if (in_check) {
             std::array<move_t, 256> buffer;
             if (_position.generate_all_moves(buffer).empty())

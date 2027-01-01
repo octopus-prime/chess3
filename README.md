@@ -272,6 +272,13 @@ including the existing UCI clearing after each search.
 greater selective depth. Nominal depth is not a guarantee that every line is
 searched that deeply; quiet sacrifices and zugzwang remain potential weaknesses.
 
+- Internal iterative reduction lowers the depth by one at nodes below the root
+  with depth four or more and no TT move.
+- Reverse futility, null-move and quiet futility pruning use a pruning estimate:
+  the static evaluation, replaced by a non-decisive TT score if it is exact, a
+  lower bound above it, or an upper bound below it. History bonuses keep using
+  the static evaluation. Below, "static evaluation" in pruning rules means this
+  estimate.
 - Reverse futility pruning applies at Non-PV nodes through depth seven, outside
   check and decisive beta windows, with a `125 * depth` margin. When the score
   clears the margin, the generator stops at the first legal move instead of
@@ -422,17 +429,17 @@ The option is off by default; measure throughput with a non-instrumented build.
 ## NNUE network
 
 The evaluator uses the unmodified Stockfish network
-[`nn-36f9fbc7c134.nnue`](https://data.stockfishchess.org/nn/nn-36f9fbc7c134.nnue),
-the SFNNv20 network introduced by [Stockfish PR #7515](https://github.com/official-stockfish/Stockfish/pull/7515).
-Its SHA-256 is `36f9fbc7c134e5ab557ab187d80c688d64079380a2994bc875cd9733206df261`.
+[`nn-68c2eb0df1cd.nnue`](https://data.stockfishchess.org/nn/nn-68c2eb0df1cd.nnue),
+the SFNNv20 network introduced by [Stockfish PR #7552](https://github.com/official-stockfish/Stockfish/pull/7552).
+Its SHA-256 is `68c2eb0df1cdb6bf15a51d3515c914965d0f4428402c6ff76e4914843eb629c8`.
 The implementation follows Stockfish's GPLv3 NNUE architecture while retaining
 this project's independent incremental search-stack and refresh-cache design.
 
 Before running `chess3` or Engine/NNUE tests, download
-[`nn-36f9fbc7c134.nnue`](https://data.stockfishchess.org/nn/nn-36f9fbc7c134.nnue)
+[`nn-68c2eb0df1cd.nnue`](https://data.stockfishchess.org/nn/nn-68c2eb0df1cd.nnue)
 and place it in the repository root, keeping its original filename.
 No extraction, renaming, or conversion is needed. The loader opens
-`../nn-36f9fbc7c134.nnue`, so run these executables from `build/`; CTest uses that directory.
+`../nn-68c2eb0df1cd.nnue`, so run these executables from `build/`; CTest uses that directory.
 It reads the standard little-endian SFNNv20 `.nnue` format directly and checks
 version, architecture/section hashes, stack-table dimensions and fallback
 consistency, truncation, and trailing data. SFNNv19 and earlier network formats
@@ -560,7 +567,7 @@ It preserves the move-walk fixtures and generates synthetic board configurations
 covering every stored stack, including fallbacks. These routing-only fixtures
 may describe unreachable game states and are not used for move-generation tests.
 
-The depth-nine search regression baselines for the current engine are `c2c4`, `e2a6`,
+The depth-nine search regression baselines for the current engine are `d2d4`, `e2a6`,
 `c3d5`, and `b4f4` for the four selective-search positions; node budgets are unchanged.
 
 ## Build and run
@@ -622,11 +629,15 @@ movetime subtracts this reserve once. Clock searches reserve `Move Overhead`
 for **each** of the `movestogo` moves (default 25), not just the current move.
 For example, `40/1` with 20 ms overhead reserves 800 ms for communication and
 scheduling across the period, initially leaving a 5 ms soft search budget.
-If the reserve consumes the remaining clock, the engine returns a legal fallback.
 Clock searches use a soft budget of remaining
 usable time divided by `movestogo` (default 25), plus 75% of the increment, capped
 by usable time. The hard budget is at most three times the soft budget and never
-exceeds usable time. Soft limits stop between iterations; hard limits are polled
+exceeds usable time. Both budgets are at least 5 ms or half the remaining clock,
+whichever is smaller, so the engine still searches when the reserve consumes the
+clock. From depth six, clock searches scale the soft budget between iterations:
+from 1.4 after a best-move change down to 0.6 after eight unchanged iterations,
+and up to 1.5 times that when the score fell by up to 100. Movetime is not
+scaled. Soft limits stop between iterations; hard limits are polled
 every 128 nodes. Stop requests and node limits are checked at every node.
 Deadlines start when the UCI command loop receives `go`, before joining the
 previous worker or starting the next one. An already expired search returns a
