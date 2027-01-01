@@ -7,6 +7,7 @@ module;
 #include <vector>
 #include <optional>
 #include <algorithm>
+#include <limits>
 
 module engine.transposition;
 
@@ -28,6 +29,11 @@ void transposition_t::clear() noexcept {
     std::ranges::fill(_buckets, bucket_t{});
     std::ranges::fill(_evaluations, evaluation_t{});
     _used = 0;
+    _generation = 0;
+}
+
+void transposition_t::new_search() noexcept {
+    _generation = (_generation + 1) & 63;
 }
 
 void transposition_t::put(const hash_t hash, const move_t move, const score_t score, const flag_e flag,
@@ -36,10 +42,15 @@ void transposition_t::put(const hash_t hash, const move_t move, const score_t sc
     bucket_t& bucket = _buckets[hash % _buckets.size()];
     entry_t* entry = std::ranges::find(bucket.entries, key, &entry_t::key);
     if (entry == std::end(bucket.entries)) {
-        entry = std::ranges::min_element(bucket.entries, {}, &entry_t::depth);
+        entry = std::ranges::min_element(bucket.entries, {}, [this](const entry_t& candidate) {
+            if (candidate.flag == UNKNOWN)
+                return std::numeric_limits<int>::min();
+            const int age = (_generation - candidate.generation) & 63;
+            return int{candidate.depth} - 8 * age;
+        });
     }
     _used += entry->flag == UNKNOWN;
-    *entry = {key, move, score_to_tt(score, height), flag, depth};
+    *entry = {key, move, score_to_tt(score, height), flag, _generation, depth};
 }
 
 std::optional<transposition_t::entry_t> transposition_t::get(const hash_t hash, const ply_t height) const noexcept {
