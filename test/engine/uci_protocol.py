@@ -118,6 +118,42 @@ class ProtocolTests(unittest.TestCase):
             self.wait("readyok")
             self.assertEqual(sum(line.startswith("bestmove ") for line in self.transcript), count)
 
+    def depth_search(self, position, depth):
+        start = len(self.transcript)
+        self.send(position)
+        self.send(f"go depth {depth}")
+        move = self.bestmove()
+        info = [line for line in self.transcript[start:]
+                if line.startswith(f"info depth {depth} ")]
+        self.assertEqual(len(info), 1)
+        nodes = int(re.search(r" nodes (\d+)", info[0])[1])
+        score = re.search(r" score (cp|mate) ([+-]?\d+)", info[0]).groups()
+        return move, nodes, score
+
+    def test_search_state_persists_until_newgame(self):
+        self.send("ucinewgame")
+        cold = self.depth_search("position startpos", 7)
+        warm = self.depth_search("position startpos", 7)
+        self.assertLess(warm[1], cold[1])
+        self.send("ucinewgame")
+        self.assertEqual(self.depth_search("position startpos", 7), cold)
+
+    def test_hash_options_discard_retained_tt(self):
+        cold = self.depth_search("position startpos", 7)
+        self.send("setoption name Clear Hash")
+        self.assertEqual(self.depth_search("position startpos", 7), cold)
+        self.send("setoption name Hash value 1")
+        self.depth_search("position startpos", 7)
+        for value in (0, 65537):
+            self.send(f"setoption name Hash value {value}")
+            self.wait("info string invalid Hash")
+
+    def test_draw_rules_take_precedence_over_retained_tt(self):
+        self.depth_search("position startpos", 5)
+        repeated = self.depth_search(
+            "position startpos moves g1f3 g8f6 f3g1 f6g8 g1f3 g8f6 f3g1 f6g8", 3)
+        self.assertEqual(repeated[2], ("cp", "+0"))
+
     def test_short_tournament_clocks(self):
         for moves in ("", " moves e2e4"):
             for remaining in (1000, 100, 20, 1, 0):
