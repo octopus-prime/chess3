@@ -1,7 +1,9 @@
 module;
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
+#include <optional>
 #include <span>
 #include <string_view>
 #include <chrono>
@@ -54,6 +56,7 @@ private:
     score_t search(ply_t depth, ply_t height, score_t alpha, score_t beta) noexcept;
     score_t qsearch(ply_t height, score_t alpha, score_t beta) noexcept;
     score_t evaluate() noexcept;
+    void update_eval_history(ply_t height, score_t static_eval) noexcept;
     bool interrupted() const noexcept;
 
     position_t _position;
@@ -61,6 +64,8 @@ private:
     killer_t _killer;
     history_t _history;
     continuation_history_t _continuation;
+    // Static eval of the node at each height, if it is not in check and its current move is quiet
+    std::array<std::optional<score_t>, MAX_PLY> _quiet_parent_evals{};
     evaluator_t _evaluator;
     size_t _nodes;
     std::chrono::steady_clock::time_point _end;

@@ -567,7 +567,7 @@ It preserves the move-walk fixtures and generates synthetic board configurations
 covering every stored stack, including fallbacks. These routing-only fixtures
 may describe unreachable game states and are not used for move-generation tests.
 
-The depth-nine search regression baselines for the current engine are `d2d4`, `e2a6`,
+The depth-nine search regression baselines for the current engine are `c2c4`, `e2a6`,
 `c3d5`, and `b4f4` for the four selective-search positions; node budgets are unchanged.
 
 ## Build and run

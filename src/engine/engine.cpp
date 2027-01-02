@@ -246,6 +246,7 @@ score_t engine_t::search(ply_t depth, ply_t height, score_t alpha, score_t beta)
     score_t eval{DRAW};
     if (can_reverse_futility) {
         static_eval = evaluate();
+        update_eval_history(height, static_eval);
         eval = refine(static_eval);
         if (eval - 100 * depth >= beta) {
             if (!_position.has_legal_move())
@@ -269,6 +270,7 @@ score_t engine_t::search(ply_t depth, ply_t height, score_t alpha, score_t beta)
 
     if (!in_check && !can_reverse_futility) {
         static_eval = evaluate();
+        update_eval_history(height, static_eval);
         eval = refine(static_eval);
     }
 
@@ -280,6 +282,7 @@ score_t engine_t::search(ply_t depth, ply_t height, score_t alpha, score_t beta)
 #endif
             const int R = std::min(int{depth} - 1, 2 + depth / 3 +
                 std::min((int(eval) - int(beta)) / 200, 3));
+            _quiet_parent_evals[height].reset();
             _position.do_null_move();
             _evaluator.push();
             const score_t score = -search<false>(depth - 1 - R, height + 1, score_e(-beta), score_e(-beta + 1));
@@ -327,6 +330,8 @@ score_t engine_t::search(ply_t depth, ply_t height, score_t alpha, score_t beta)
         ++move_count;
         if (!is_tactical)
             searched_quiets[quiets_searched++] = move;
+        _quiet_parent_evals[height] = !in_check && !is_tactical
+            ? std::optional{static_eval} : std::nullopt;
         _position.do_move(move);
         _evaluator.push();
         const bool gives_check = _position.check();
@@ -481,6 +486,16 @@ score_t engine_t::qsearch(ply_t height, score_t alpha, score_t beta) noexcept {
     }
 
     return alpha;
+}
+
+// A quiet move that raised the opponent's view of the position less than expected is rewarded
+void engine_t::update_eval_history(const ply_t height, const score_t static_eval) noexcept {
+    if (height == 0 || _position.check() || !_quiet_parent_evals[height - 1])
+        return;
+    const int sum = int(*_quiet_parent_evals[height - 1]) + int(static_eval);
+    const int difference = std::clamp(-sum, -209, 167) + 59;
+    const auto to = _position.last_move().to();
+    _history.update(_position.at(to), to, difference * 9);
 }
 
 score_t engine_t::evaluate() noexcept {
