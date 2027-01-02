@@ -268,7 +268,9 @@ for example on `ucinewgame`.
 The TT, ordinary history and continuation history persist across `go` and
 `position` commands; killers are reset for every search. Each search has a TT
 generation, and a full bucket replaces the entry with the lowest
-`depth - 8 * age`. Send `ucinewgame` before an unrelated game.
+`depth - 8 * age`. Send `ucinewgame` before an unrelated game. A stored score
+never cuts off the root or a position already seen in the game; such entries only
+supply the move to search first.
 
 ## Selective search
 
