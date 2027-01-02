@@ -47,6 +47,10 @@ void engine_t::clear() noexcept {
     _nodes = 0;
 }
 
+bool engine_t::set_hash(const size_t mb) noexcept {
+    return _transposition.resize(mb);
+}
+
 size_t engine_t::nodes() const noexcept {
     return _nodes;
 }

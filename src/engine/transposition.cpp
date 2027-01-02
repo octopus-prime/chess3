@@ -8,6 +8,7 @@ module;
 #include <optional>
 #include <algorithm>
 #include <limits>
+#include <exception>
 
 module engine.transposition;
 
@@ -24,6 +25,18 @@ constexpr transposition_t::entry_t::key_t make_key(const hash_t hash) noexcept {
 
 transposition_t::transposition_t(size_t mb)
     : _buckets(mb * BUCKETS_PER_MB + 137), _evaluations(EVALUATION_COUNT), _used() {}
+
+bool transposition_t::resize(const size_t mb) noexcept {
+    try {
+        std::vector<bucket_t> buckets(mb * BUCKETS_PER_MB + 137);
+        _buckets.swap(buckets);
+    } catch (const std::exception&) {
+        return false;
+    }
+    _used = 0;
+    _generation = 0;
+    return true;
+}
 
 void transposition_t::clear() noexcept {
     std::ranges::fill(_buckets, bucket_t{});

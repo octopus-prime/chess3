@@ -73,13 +73,13 @@ bool run_uci_tests() {
     std::getline(quit, remaining);
     passed &= test_support::check(remaining == "isready", "UCI quit stops consuming commands");
 
+    const std::string identification =
+        "id name chess3\nid author me\n"
+        "option name Hash type spin default 16 min 1 max 65536\n"
+        "option name Clear Hash type button\n"
+        "option name Move Overhead type spin default 20 min 0 max 5000\nuciok\n";
     passed &= test_support::check(
-        capture.output.str() == "id name chess3\nid author me\n"
-                  "option name Move Overhead type spin default 20 min 0 max 5000\nuciok\n"
-                  "readyok\nreadyok\n"
-                  "id name chess3\nid author me\n"
-                  "option name Move Overhead type spin default 20 min 0 max 5000\nuciok\n"
-                  "readyok\n",
+        capture.output.str() == identification + "readyok\nreadyok\n" + identification + "readyok\n",
         "UCI identification and readiness responses; new game, unknown commands and quit are silent");
     return passed;
 }

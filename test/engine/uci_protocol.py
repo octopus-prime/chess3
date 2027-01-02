@@ -138,6 +138,16 @@ class ProtocolTests(unittest.TestCase):
         self.send("ucinewgame")
         self.assertEqual(self.depth_search("position startpos", 7), cold)
 
+    def test_hash_options_discard_retained_tt(self):
+        cold = self.depth_search("position startpos", 7)
+        self.send("setoption name Clear Hash")
+        self.assertEqual(self.depth_search("position startpos", 7), cold)
+        self.send("setoption name Hash value 1")
+        self.depth_search("position startpos", 7)
+        for value in (0, 65537):
+            self.send(f"setoption name Hash value {value}")
+            self.wait("info string invalid Hash")
+
     def test_draw_rules_take_precedence_over_retained_tt(self):
         self.depth_search("position startpos", 5)
         repeated = self.depth_search(

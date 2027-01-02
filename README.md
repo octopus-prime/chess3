@@ -626,9 +626,12 @@ Supported search limits (in any argument order) are `depth`, `nodes`, `movetime`
 `wtime`, `btime`, `winc`, `binc`, `movestogo`, and `infinite`. `go infinite` waits
 for `stop` even if the maximum search depth is reached. Unsupported limits,
 malformed numbers, malformed positions, and illegal move lists produce
-`info string` diagnostics. Pondering, `searchmoves`, configurable Hash/Threads,
-and Chess960 are not implemented; this engine uses one search thread and a fixed
-16 MiB transposition table.
+`info string` diagnostics. Pondering, `searchmoves`, configurable Threads,
+and Chess960 are not implemented; this engine uses one search thread.
+
+`Hash` sets the transposition table size in MiB (default 16, range 1–65536);
+changing it discards the stored entries. The `Clear Hash` button clears the table
+and the histories. If the table cannot be allocated, the previous one is kept.
 
 `Move Overhead` is a UCI spin option (default 20 ms, range 0–5000 ms). Fixed
 movetime subtracts this reserve once. Clock searches reserve `Move Overhead`
