@@ -45,6 +45,7 @@ struct engine_t final {
     void setup(const std::string_view fen, const std::string_view moves) noexcept;
     void reset() noexcept;
     void clear() noexcept;
+    bool set_hash(size_t mb) noexcept;
 
     side_t side() const noexcept;
 

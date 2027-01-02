@@ -133,6 +133,8 @@ void uci_t::operator()(std::istream& stream) noexcept {
 void uci_t::uci() noexcept {
     std::osyncstream{std::cout}
         << "id name chess3\nid author me\n"
+           "option name Hash type spin default 16 min 1 max 65536\n"
+           "option name Clear Hash type button\n"
            "option name Move Overhead type spin default 20 min 0 max 5000\nuciok\n"
         << std::flush;
 }
@@ -146,17 +148,37 @@ void uci_t::ucinewgame() noexcept {
 }
 
 void uci_t::setoption(std::string_view args) noexcept {
-    if (token(args) != "name" || token(args) != "Move" ||
-        token(args) != "Overhead" || token(args) != "value") {
+    if (token(args) != "name") {
+        error("unsupported option");
+        return;
+    }
+    // Option names may contain spaces and end at "value".
+    std::string name;
+    auto text = token(args);
+    for (; !text.empty() && text != "value"; text = token(args)) {
+        if (!name.empty())
+            name += ' ';
+        name += text;
+    }
+    if (name == "Clear Hash" && text.empty()) {
+        engine.clear();
+        return;
+    }
+    const bool hash = name == "Hash";
+    if ((!hash && name != "Move Overhead") || text != "value") {
         error("unsupported option");
         return;
     }
     int64_t value;
-    if (!number(token(args), value) || value > 5000 || !token(args).empty()) {
-        error("invalid Move Overhead");
+    if (!number(token(args), value) || !token(args).empty() ||
+        (hash ? value < 1 || value > 65536 : value > 5000)) {
+        error("invalid " + name);
         return;
     }
-    move_overhead = static_cast<int>(value);
+    if (!hash)
+        move_overhead = static_cast<int>(value);
+    else if (!engine.set_hash(static_cast<size_t>(value)))
+        error("cannot allocate Hash");
 }
 
 void uci_t::position(std::string_view args) noexcept {

@@ -36,6 +36,8 @@ struct transposition_t final {
 	};
     transposition_t(size_t mb = 16);
     void clear() noexcept;
+    // Drops all entries. Keeps the old table and returns false if the allocation fails.
+    bool resize(size_t mb) noexcept;
     // Entries of earlier searches become preferred replacement victims.
     void new_search() noexcept;
     void put(const hash_t hash, const move_t move, const score_t score, const flag_e flag,
