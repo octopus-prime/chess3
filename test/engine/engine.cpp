@@ -89,6 +89,30 @@ bool test_tt_mate_scores() {
     return passed;
 }
 
+bool test_tt_aging() {
+    using namespace chess;
+    transposition_t table{0};
+    // A zero-sized table has 137 buckets; these hashes share one bucket.
+    const auto collision = [](const size_t index) {
+        return hash_t{137} * (hash_t{index} << 43);
+    };
+    for (size_t i = 1; i <= 6; ++i)
+        table.put(collision(i), {}, DRAW, LOWER, i == 1 ? 4 : 20, 0);
+    table.new_search();
+    table.new_search();
+    table.new_search();
+    for (size_t i = 2; i <= 5; ++i)
+        table.put(collision(i), {}, DRAW, LOWER, 20, 0);
+    table.put(collision(7), {}, DRAW, LOWER, 1, 0);
+    // Values: slot 1 is 4 - 24, the untouched slot 6 is 20 - 24.
+    bool passed = test_support::check(!table.get(collision(1), 0) && table.get(collision(6), 0),
+                                      "TT replaces the lowest depth minus age first");
+    table.put(collision(8), {}, DRAW, LOWER, 1, 0);
+    passed &= test_support::check(!table.get(collision(6), 0) && table.get(collision(7), 0),
+                                  "TT prefers an old deep entry over a fresh shallow one");
+    return passed;
+}
+
 bool test_static_eval_cache() {
     using namespace chess;
     transposition_t table{0};
@@ -608,6 +632,12 @@ bool test_search_draws() {
     engine_t mate_on_last_halfmove{"k7/8/1QK5/8/8/8/8/8 w - - 99 1"};
     passed &= test_support::check(test_search(mate_on_last_halfmove, 1) == MAX - 1,
                                   "mating move at 100 halfmoves wins instead of drawing");
+
+    engine_t searched_twice{"rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"};
+    test_search(searched_twice, 5);
+    test_search(searched_twice, 5);
+    passed &= test_support::check(searched_twice.nodes() > 1,
+                                  "a persistent TT entry does not cut off the root");
     return passed;
 }
 
@@ -725,6 +755,7 @@ bool run_mate_tests() {
 
 bool run_engine_tests() {
     bool passed = test_tt_mate_scores();
+    passed &= test_tt_aging();
     passed &= test_static_eval_cache();
     passed &= test_scored_move_sorting();
     passed &= test_sorter_history_limits();

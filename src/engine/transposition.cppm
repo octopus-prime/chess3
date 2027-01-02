@@ -30,11 +30,14 @@ struct transposition_t final {
 		key_t key;		//2*2
 		move_t move;	//2
 		score_t score;	//2
-		flag_t flag;	//1
+		flag_t flag : 2;
+		uint8_t generation : 6;
 		ply_t depth;	//1
 	};
     transposition_t(size_t mb = 16);
     void clear() noexcept;
+    // Entries of earlier searches become preferred replacement victims.
+    void new_search() noexcept;
     void put(const hash_t hash, const move_t move, const score_t score, const flag_e flag,
              const ply_t depth, const ply_t height) noexcept;
     std::optional<entry_t> get(const hash_t hash, const ply_t height) const noexcept;
@@ -65,6 +68,7 @@ private:
     static constexpr size_t EVALUATION_COUNT = 65536;
     std::vector<evaluation_t> _evaluations;
 	size_t _used;
+    uint8_t _generation{};
 };
 
 constexpr score_t score_to_tt(const score_t score, const ply_t height) noexcept {

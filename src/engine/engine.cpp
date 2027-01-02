@@ -101,6 +101,8 @@ score_t engine_t::run(const ply_t max_depth, const std::chrono::steady_clock::du
     std::array<chess::move_t, 256> buffer;
     char output[2048];
     _nodes = 0;
+    _transposition.new_search();
+    _killer.clear();
 #ifdef CHESS_MOVEGEN_STATS
     _movegen_stats = {};
 #endif
@@ -218,7 +220,9 @@ score_t engine_t::search(ply_t depth, ply_t height, score_t alpha, score_t beta)
     const auto entry = _transposition.get(_position.hash(), height);
     if (entry) {
         best_move = entry->move;
-        if (entry->depth >= depth) {
+        // Entries outlive a search: the root must search again, and a score stored earlier
+        // does not know that a position already seen in the game is close to a draw.
+        if (height > 0 && _position.repetition() < 2 && entry->depth >= depth) {
             if (entry->flag == EXACT)
                 return entry->score;
             if (!PV && ((entry->flag == LOWER && entry->score >= beta) ||
