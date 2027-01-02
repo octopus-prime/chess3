@@ -632,6 +632,12 @@ bool test_search_draws() {
     engine_t mate_on_last_halfmove{"k7/8/1QK5/8/8/8/8/8 w - - 99 1"};
     passed &= test_support::check(test_search(mate_on_last_halfmove, 1) == MAX - 1,
                                   "mating move at 100 halfmoves wins instead of drawing");
+
+    engine_t searched_twice{"rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"};
+    test_search(searched_twice, 5);
+    test_search(searched_twice, 5);
+    passed &= test_support::check(searched_twice.nodes() > 1,
+                                  "a persistent TT entry does not cut off the root");
     return passed;
 }
 

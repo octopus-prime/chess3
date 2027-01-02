@@ -134,7 +134,7 @@ class ProtocolTests(unittest.TestCase):
         self.send("ucinewgame")
         cold = self.depth_search("position startpos", 7)
         warm = self.depth_search("position startpos", 7)
-        self.assertLess(warm[1], cold[1] // 2)
+        self.assertLess(warm[1], cold[1])
         self.send("ucinewgame")
         self.assertEqual(self.depth_search("position startpos", 7), cold)
 
