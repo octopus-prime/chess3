@@ -212,8 +212,7 @@ adjustment. Main search and quiescence share it through `engine_t::evaluate()`.
 The evaluator currently depends only on hashed board state, not the halfmove
 clock or repetition history; any future rule-50 scaling must be applied after
 the cached raw evaluation. A miss runs the normal accumulator-based evaluator.
-The cache is allocated once with the TT and cleared with it, including after
-each UCI search. The six-entry TT buckets and replacement strategy are unchanged.
+The cache is allocated once with the TT and cleared with it on `ucinewgame`.
 
 Main-search move ordering uses five lazy spans flattened with C++23 `views::join`:
 the legal TT move, tactical moves with nonnegative SEE sorted descending,
@@ -264,7 +263,12 @@ for eligible moves: earlier child searches can change the tables after the
 sorting scores were cached.
 The fixed-size table uses about 1.5 MiB, allocated once when constructing the engine;
 searching and clearing it perform no allocations. `clear()` resets both histories,
-including the existing UCI clearing after each search.
+for example on `ucinewgame`.
+
+The TT, ordinary history and continuation history persist across `go` and
+`position` commands; killers are reset for every search. Each search has a TT
+generation, and a full bucket replaces the entry with the lowest
+`depth - 8 * age`. Send `ucinewgame` before an unrelated game.
 
 ## Selective search
 
@@ -646,8 +650,7 @@ previous worker or starting the next one. An already expired search returns a
 legal fallback without running NNUE or initial quiescence. An interrupted initial
 quiescence uses a neutral fallback score rather than evaluating after the deadline.
 Scheduling delays can still cause deadline overshoot, so retain a safety reserve.
-TT/history clearing after each UCI search is intentionally unchanged for now;
-`ucinewgame` resets the engine too.
+`ucinewgame` clears the TT and histories.
 
 For interactive testing, enter each command after the previous response:
 

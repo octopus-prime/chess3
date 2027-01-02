@@ -101,6 +101,8 @@ score_t engine_t::run(const ply_t max_depth, const std::chrono::steady_clock::du
     std::array<chess::move_t, 256> buffer;
     char output[2048];
     _nodes = 0;
+    _transposition.new_search();
+    _killer.clear();
 #ifdef CHESS_MOVEGEN_STATS
     _movegen_stats = {};
 #endif
