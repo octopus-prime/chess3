@@ -369,7 +369,7 @@ build independent test targets in parallel.
   (`1`, `48`, `2039`, `97862`, `4085603`, `193690690`), focused en-passant positions for both colors
   at depths zero through two (`1`, `7`, `38`), and repeated-call restoration.
 - `chess.nnue`: exact Stockfish feature-index and raw-evaluation references across
-  all 92 stored SFNNv20 network stacks, pawn-layout/officer-count routing and
+  all 92 stored SFNNv21 network stacks, pawn-layout/officer-count routing and
   fallback selection, incremental/full accumulator equivalence, and network
   loader error checks (including invalid stack counts, ranges, and fallback chains).
 - `chess.engine`: quiescence quiet promotions, checkmate, quiet check evasions, and TT mate-score
@@ -429,29 +429,35 @@ The option is off by default; measure throughput with a non-instrumented build.
 ## NNUE network
 
 The evaluator uses the unmodified Stockfish network
-[`nn-68c2eb0df1cd.nnue`](https://data.stockfishchess.org/nn/nn-68c2eb0df1cd.nnue),
-the SFNNv20 network introduced by [Stockfish PR #7552](https://github.com/official-stockfish/Stockfish/pull/7552).
-Its SHA-256 is `68c2eb0df1cdb6bf15a51d3515c914965d0f4428402c6ff76e4914843eb629c8`.
+[`nn-9335b272afb4.nnue`](https://data.stockfishchess.org/nn/nn-9335b272afb4.nnue),
+the SFNNv21 network proposed in [Stockfish PR #7566](https://github.com/official-stockfish/Stockfish/pull/7566)
+(not merged at the time of porting).
+Its SHA-256 starts with `9335b272afb4`.
 The implementation follows Stockfish's GPLv3 NNUE architecture while retaining
 this project's independent incremental search-stack and refresh-cache design.
 
 Before running `chess3` or Engine/NNUE tests, download
-[`nn-68c2eb0df1cd.nnue`](https://data.stockfishchess.org/nn/nn-68c2eb0df1cd.nnue)
+[`nn-9335b272afb4.nnue`](https://data.stockfishchess.org/nn/nn-9335b272afb4.nnue)
 and place it in the repository root, keeping its original filename.
 No extraction, renaming, or conversion is needed. The loader opens
-`../nn-68c2eb0df1cd.nnue`, so run these executables from `build/`; CTest uses that directory.
-It reads the standard little-endian SFNNv20 `.nnue` format directly and checks
+`../nn-9335b272afb4.nnue`, so run these executables from `build/`; CTest uses that directory.
+It reads the standard little-endian SFNNv21 `.nnue` format directly and checks
 version, architecture/section hashes, stack-table dimensions and fallback
-consistency, truncation, and trailing data. SFNNv19 and earlier network formats
+consistency, truncation, and trailing data. SFNNv20 and earlier network formats
 are rejected explicitly; no network conversion is needed.
 
-There are three sparse input groups contributing to one 1024-element accumulator
+There are four sparse input groups contributing to one 1024-element accumulator
 per perspective:
 
 - `FullThreats`: 59,808 attack/defence features, dependent on current occupancy.
 - `PP_3Wide`: 4,560 pawn-pair features for pawns on the same or adjacent files.
+- `Trio`: 8,288 features for enemy pawns covering a knight's destinations, pawns
+  blocked by a knight, and the pawn pattern ahead of a bishop.
 - `K32H3`: 67,584 piece-square features, split into three heavy-material blocks
   and conditioned on king bucket and opposing queen presence.
+
+Unlike Stockfish, Chess3 keeps all `Trio` rows in memory, including unused ones,
+and finds changes by comparing each knight's and bishop's pawn zone in both snapshots.
 
 The evaluator keeps its per-color, per-king-square accumulator cache. Features
 for both perspectives are enumerated together, sharing attack and pawn-pair
@@ -461,7 +467,7 @@ Cached features are marked once and cleared as current features are visited;
 remaining marks identify removals, with branchless delta collection. Pawn-pair
 enumeration uses adjacent-file bitboard masks rather than testing every pair.
 Feature and delta buffers have a conservative legal-position bound of 1,144
-indices (32 PSQs, at most 32 * 31 directed threats, and 120 pawn pairs).
+indices (32 PSQs, at most 32 * 31 directed threats, 120 pawn pairs, and 96 trio features).
 Evaluation performs no heap allocations, including the first visit to any king
 cache entry; only evaluator construction allocates the network, cache, and search stack.
 Accumulator updates stream weight rows in SIMD register tiles. A load-time
@@ -536,13 +542,12 @@ behavior-preserving optimizations; playing-strength testing remains separate.
 
 After pairwise clipped activation, the dense network is
 `1024 -> 32 -> 32 -> 1`, with squared and linear activations, concatenated skip
-connections. SFNNv20 has 192 raw stack configurations selected by piece-count
+connections. SFNNv21 has 192 raw stack configurations selected by piece-count
 band, both sides' queen presence, pawn layout (both file halves, one half, or
 no pawns), and whether either side has at least two officers (non-pawn, non-king
 pieces). The network's fallback table maps these to its stored dense stacks;
-the default network contains 92. Input features and incremental accumulator
-updates are unchanged from SFNNv19; only dense-stack selection and file metadata
-changed.
+the default network contains 92. Compared with SFNNv20, SFNNv21 adds the `Trio`
+inputs; stack selection and dense layers are unchanged.
 Evaluation matches Stockfish's raw `Network::evaluate()` integer result, including
 its output scaling; Stockfish's additional evaluation/search adjustments are not
 applied. AVX-512 VNNI is used for dense inference. The first affine layer detects
@@ -551,9 +556,10 @@ It processes pairs of indices into independent VNNI partial sums, then adds
 the sums together. Zero groups require no weight loads.
 
 The checked-in reference fixtures in [reference_positions.hpp](test/nnue/reference_positions.hpp)
-were generated from Stockfish revision `081a29c1` and this exact network.
+were generated from the PR's Stockfish revision `3836a0ba` and this exact network.
 Tests require only the downloaded network, not a Stockfish checkout or executable.
-To regenerate the NNUE fixtures against a matching Stockfish checkout:
+To regenerate the NNUE fixtures against a matching Stockfish checkout (pass
+`--revision` for a source tree without git metadata):
 
 ```sh
 python3 test/nnue/generate_reference.py ../Stockfish
@@ -567,7 +573,7 @@ It preserves the move-walk fixtures and generates synthetic board configurations
 covering every stored stack, including fallbacks. These routing-only fixtures
 may describe unreachable game states and are not used for move-generation tests.
 
-The depth-nine search regression baselines for the current engine are `d2d4`, `e2a6`,
+The depth-nine search regression baselines for the current engine are `e2e4`, `e2a6`,
 `c3d5`, and `b4f4` for the four selective-search positions; node budgets are unchanged.
 
 ## Build and run

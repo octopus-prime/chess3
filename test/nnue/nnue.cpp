@@ -98,10 +98,10 @@ bool test_network_errors() {
                                   const uint32_t stored,
                                   const uint32_t table_hash = 0x5A7AB1E5,
                                   const uint32_t raw_count = nnue::SLOTS,
-                                  const uint32_t transformer = 0xA3060B95) {
+                                  const uint32_t transformer = 0x18F93E06) {
         std::ofstream stream{path, std::ios::binary};
         const std::array<uint32_t, 6> header{
-            0x6A448AFA, 0x9A4FCB66, 0, table_hash, raw_count, stored};
+            0x6A448AFA, 0x21B0FEF5, 0, table_hash, raw_count, stored};
         stream.write(reinterpret_cast<const char*>(header.data()), sizeof(header));
         stream.write(reinterpret_cast<const char*>(fallbacks.data()), sizeof(fallbacks));
         stream.write(reinterpret_cast<const char*>(&transformer), sizeof(transformer));
@@ -110,7 +110,7 @@ bool test_network_errors() {
     };
     {
         std::ofstream stream{path, std::ios::binary};
-        const std::array<uint32_t, 3> header{0x6A448AFA, 0x9A4FCB66, 0};
+        const std::array<uint32_t, 3> header{0x6A448AFA, 0x21B0FEF5, 0};
         stream.write(reinterpret_cast<const char*>(header.data()), sizeof(header));
         if (!stream)
             throw std::runtime_error{"unable to write NNUE loader test fixture"};
@@ -208,7 +208,7 @@ bool run_nnue_tests() {
                           << hash << '\n';
             passed &= test_support::check(
                 hash == test.feature_hashes[side],
-                "PSQ, threat, and pawn-pair feature indices match Stockfish");
+                "PSQ, threat, pawn-pair, and trio feature indices match Stockfish");
             passed &= test_support::check(
                 std::ranges::adjacent_find(features) == features.end() &&
                     features.back() < nnue::L0,

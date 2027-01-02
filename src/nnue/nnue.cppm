@@ -18,19 +18,25 @@ export namespace chess::nnue {
 
 constexpr size_t THREAT_INPUTS = 59808;
 constexpr size_t PAIR_INPUTS = 4560;
+// Trio features: pawns around knights (mobility cover, blockade) and ahead of bishops
+constexpr size_t TRIO_OFFSET = THREAT_INPUTS + PAIR_INPUTS;
+constexpr size_t MOB_COVER_INPUTS = 2 * 64 * 48;
+constexpr size_t BLOCKADE_INPUTS = 2 * 48;
+constexpr size_t TRIANGLE_INPUTS = 2 * 64 * 16;
+constexpr size_t TRIO_INPUTS = MOB_COVER_INPUTS + BLOCKADE_INPUTS + TRIANGLE_INPUTS;
 constexpr size_t PSQ_BLOCK_DIMENSIONS = 22528;
 constexpr size_t PSQ_INPUTS = 3 * PSQ_BLOCK_DIMENSIONS;
-constexpr size_t PSQ_OFFSET = THREAT_INPUTS + PAIR_INPUTS;
+constexpr size_t PSQ_OFFSET = TRIO_OFFSET + TRIO_INPUTS;
 constexpr size_t L0 = PSQ_OFFSET + PSQ_INPUTS;
 constexpr size_t L1 = 1024;
 constexpr size_t L2 = 32;
 constexpr size_t L3 = 32;
 constexpr size_t SLOTS = 192;
-// At most 32 PSQs, 32 * 31 directed threats, and 16 * 15 / 2 pawn pairs.
-constexpr size_t MAX_ACTIVE = 32 + 32 * 31 + 16 * 15 / 2;
+// At most 32 PSQs, 32 * 31 directed threats, 16 * 15 / 2 pawn pairs, and 96 trio features.
+constexpr size_t MAX_ACTIVE = 32 + 32 * 31 + 16 * 15 / 2 + 96;
 using feature_buffer_t = std::array<uint32_t, MAX_ACTIVE>;
-constexpr std::string_view NETWORK_NAME = "nn-68c2eb0df1cd.nnue";
-constexpr std::string_view NETWORK_PATH = "../nn-68c2eb0df1cd.nnue";
+constexpr std::string_view NETWORK_NAME = "nn-9335b272afb4.nnue";
+constexpr std::string_view NETWORK_PATH = "../nn-9335b272afb4.nnue";
 
 size_t stack_index(const position_t& position) noexcept;
 

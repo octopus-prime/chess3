@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Regenerate SFNNv20 fixtures using an independently built Stockfish oracle."""
+"""Regenerate SFNNv21 fixtures using an independently built Stockfish oracle."""
 
 import argparse
 import os
@@ -74,8 +74,9 @@ def stack_positions():
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("stockfish", type=pathlib.Path, help="Stockfish source checkout")
+    parser.add_argument("--revision", help="revision of a source tree without git metadata")
     args = parser.parse_args()
-    network = ROOT / "nn-68c2eb0df1cd.nnue"
+    network = ROOT / "nn-9335b272afb4.nnue"
     with network.open("rb") as stream:
         _, _, description_size = struct.unpack("<III", stream.read(12))
         stream.seek(description_size, 1)
@@ -95,7 +96,7 @@ def main():
         + sorted((source / "nnue/features").glob("*.cpp"))
         + [source / "syzygy/tbprobe.cpp"]
     )
-    revision = subprocess.check_output(
+    revision = args.revision or subprocess.check_output(
         ["git", "-C", str(checkout), "rev-parse", "--short=8", "HEAD"], text=True
     ).strip()
     with tempfile.TemporaryDirectory(prefix="chess3-stockfish-reference-") as directory:
@@ -119,7 +120,7 @@ def main():
         raise RuntimeError("generated positions do not cover every stored stack")
     text = (
         "#pragma once\n\n#include <array>\n#include <cstddef>\n#include <cstdint>\n#include <string_view>\n\n"
-        f"// Generated from Stockfish {revision}, SFNNv20, {network.name}.\n"
+        f"// Generated from Stockfish {revision}, SFNNv21, {network.name}.\n"
         "// Scores are raw Network::evaluate(), without evaluation post-processing.\n"
         "namespace nnue_reference {\n\nstruct case_t {\n    std::string_view fen;\n"
         "    int score;\n    std::array<uint64_t, 2> feature_hashes;\n"

@@ -176,6 +176,81 @@ constexpr squares_t pawn_pair_files[] = {
     {d, e, f}, {e, f, g}, {f, g, h}, {g, h}
 };
 
+// Squares whose enemy pawns form trio features with a knight or bishop, from its color's view
+struct trio_zones_t {
+    uint64_t knight[2][64]{};
+    uint64_t bishop[2][64]{};
+
+    trio_zones_t() noexcept {
+        struct offset_t { int file, rank; };
+        // The first knight offset is the blockade, the others cover its destinations
+        constexpr offset_t knight_offsets[] = {{0, 1}, {0, -1}, {-1, 0}, {1, 0}, {-3, 0}, {3, 0},
+            {-3, 2}, {3, 2}, {-2, 3}, {0, 3}, {2, 3}};
+        constexpr offset_t bishop_offsets[] = {{0, 1}, {-1, 2}, {0, 2}, {1, 2}};
+        for (int color = 0; color < 2; ++color)
+            for (int square = 0; square < 64; ++square) {
+                const auto add = [&](uint64_t& zone, const offset_t offset) {
+                    const int file = square % 8 + offset.file;
+                    const int rank = square / 8 + (color == 0 ? offset.rank : -offset.rank);
+                    if (file >= 0 && file < 8 && rank >= 1 && rank <= 6)
+                        zone |= uint64_t{1} << (8 * rank + file);
+                };
+                for (const auto offset : knight_offsets) {
+                    // Side by side, the square the pawn attacks must be on the board
+                    const int attacked = square % 8 + 2 * offset.file;
+                    if (offset.rank == 0 && std::abs(offset.file) == 1 && (attacked < 0 || attacked > 7))
+                        continue;
+                    add(knight[color][square], offset);
+                }
+                for (const auto offset : bishop_offsets)
+                    add(bishop[color][square], offset);
+            }
+    }
+};
+
+const trio_zones_t trio_zones;
+
+uint64_t trio_pawns(const piece_t piece, const square_t square, const squares_t white_pawns,
+                    const squares_t black_pawns) noexcept {
+    const auto type = piece.type();
+    if (type != N && type != B)
+        return 0;
+    const auto enemy = uint64_t(piece.side() == WHITE ? black_pawns : white_pawns);
+    return enemy & (type == N ? trio_zones.knight : trio_zones.bishop)[piece.side()][square];
+}
+
+// Emits the features of a knight or bishop for the given enemy pawns of its zone
+template <typename Emit>
+void trio_features(const piece_t piece, const square_t square, uint64_t pawns,
+                   const uint8_t flip, const side_t perspective, const Emit& emit) noexcept {
+    if (pawns == 0)
+        return;
+    const uint32_t color = piece.side() != perspective;
+    const uint32_t oriented = uint8_t(square) ^ flip;
+    const int forward = piece.side() == WHITE ? 8 : -8;
+    if (piece.type() == N) {
+        for (; pawns; pawns &= pawns - 1) {
+            const int pawn = std::countr_zero(pawns);
+            const uint32_t slot = (pawn ^ flip) - 8;
+            emit(static_cast<uint32_t>(TRIO_OFFSET + (pawn == int(uint8_t(square)) + forward
+                ? MOB_COVER_INPUTS + 48 * (color ^ 1) + slot
+                : 48 * (64 * color + oriented) + slot)));
+        }
+    } else {
+        // Bit 0: one ahead. Two ahead: bit 1 middle, bits 2 and 3 the oriented files beside it
+        constexpr uint32_t two_ahead[] = {2, 1, 3};
+        uint32_t pattern = 0;
+        for (; pawns; pawns &= pawns - 1) {
+            const int pawn = std::countr_zero(pawns);
+            const int distance = (pawn - int(uint8_t(square))) * (forward / 8);
+            const int file = ((pawn ^ flip) & 7) - int(oriented & 7);
+            pattern |= 1u << (distance == 8 ? 0 : two_ahead[file + 1]);
+        }
+        emit(static_cast<uint32_t>(TRIO_OFFSET + MOB_COVER_INPUTS + BLOCKADE_INPUTS +
+            16 * (64 * color + oriented) + pattern));
+    }
+}
+
 void read_bytes(std::istream& stream, void* destination, const size_t size) {
     if (!stream.read(static_cast<char*>(destination), static_cast<std::streamsize>(size)))
         throw std::runtime_error{"truncated NNUE network"};
@@ -387,6 +462,16 @@ static std::array<std::span<uint32_t>, 2> enumerate_features(
             for (const auto side : perspectives)
                 buffers[side][counts[side]++] = pair_index(
                     kings[side], from, to, position.at(from).side(), position.at(to).side(), side);
+    }
+
+    const auto white_pawns = position.by(WHITE, P);
+    const auto black_pawns = position.by(BLACK, P);
+    for (const square_t square : position.by(N) | position.by(B)) {
+        const auto piece = position.at(square);
+        const auto zone = trio_pawns(piece, square, white_pawns, black_pawns);
+        for (const auto side : perspectives)
+            trio_features(piece, square, zone, flips[side], side,
+                          [&](const uint32_t index) { buffers[side][counts[side]++] = index; });
     }
     return {buffers[WHITE].first(counts[WHITE]), buffers[BLACK].first(counts[BLACK])};
 }
@@ -878,6 +963,48 @@ std::array<std::array<std::span<uint32_t>, 2>, 2> nnue_t::changed(
         append_pairs(before, removed, removed_count);
         append_pairs(after, added, added_count);
     }
+
+    const auto minors = before.by_type[N] | after.by_type[N] | before.by_type[B] | after.by_type[B];
+    if (!minors.empty() && (!(changed & pawns).empty() || !(changed & minors).empty())) {
+        const auto white_pawn = _mm512_set1_epi8(std::bit_cast<char>(piece_t{WHITE, P}));
+        const auto pawns_of = [&](const feature_state_t& state) {
+            const squares_t white{squares_e(_mm512_cmpeq_epi8_mask(
+                _mm512_loadu_si512(state.pieces.data()), white_pawn))};
+            return std::array{white, state.by_type[P] & ~white};
+        };
+        const auto old_pawns = pawns_of(before);
+        const auto new_pawns = pawns_of(after);
+        const auto changed_pawns = uint64_t(changed & pawns);
+        for (const square_t square : minors) {
+            const auto old_piece = before.pieces[square];
+            const auto new_piece = after.pieces[square];
+            // An unchanged piece keeps its features unless a pawn in its zone changed
+            if (old_piece == new_piece && (changed_pawns &
+                    (old_piece.type() == N ? trio_zones.knight : trio_zones.bishop)
+                        [old_piece.side()][square]) == 0)
+                continue;
+            auto old_zone = trio_pawns(old_piece, square, old_pawns[WHITE], old_pawns[BLACK]);
+            auto new_zone = trio_pawns(new_piece, square, new_pawns[WHITE], new_pawns[BLACK]);
+            if (old_piece == new_piece) {
+                if (old_zone == new_zone)
+                    continue;
+                // A knight has one feature per pawn, so common pawns stay
+                if (old_piece.type() == N) {
+                    const auto common = old_zone & new_zone;
+                    old_zone ^= common;
+                    new_zone ^= common;
+                }
+            }
+            for (const side_t side : {WHITE, BLACK}) {
+                if (!incremental[side])
+                    continue;
+                trio_features(old_piece, square, old_zone, flips[side], side,
+                    [&](const uint32_t index) { append(removed, removed_count, side, index); });
+                trio_features(new_piece, square, new_zone, flips[side], side,
+                    [&](const uint32_t index) { append(added, added_count, side, index); });
+            }
+        }
+    }
     std::array<std::array<std::span<uint32_t>, 2>, 2> result;
     for (const side_t side : {WHITE, BLACK}) {
         assert(removed_count[side] <= MAX_ACTIVE && added_count[side] <= MAX_ACTIVE);
@@ -896,7 +1023,7 @@ nnue_t::nnue_t(const std::string_view filename) {
     if (!stream)
         throw std::runtime_error{"unable to open NNUE network: " + std::string{filename}};
     if (read_integer<uint32_t>(stream) != 0x6A448AFA ||
-        read_integer<uint32_t>(stream) != 0x9A4FCB66)
+        read_integer<uint32_t>(stream) != 0x21B0FEF5)
         throw std::runtime_error{"unsupported NNUE network format: " + std::string{filename}};
     const auto description_size = read_integer<uint32_t>(stream);
     if (description_size > 4096)
@@ -927,7 +1054,7 @@ nnue_t::nnue_t(const std::string_view filename) {
             throw std::runtime_error{"invalid NNUE stack fallback chain"};
         stack_indices[raw] = stack_indices[fallback];
     }
-    if (read_integer<uint32_t>(stream) != 0xA3060B95)
+    if (read_integer<uint32_t>(stream) != 0x18F93E06)
         throw std::runtime_error{"unsupported NNUE feature transformer"};
     read_bytes(stream, feature_layer.biases, sizeof(feature_layer.biases));
     read_bytes(stream, feature_layer.weights, sizeof(feature_layer.weights));
